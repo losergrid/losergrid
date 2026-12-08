@@ -1,0 +1,16 @@
+# Prometheus scrape configuration for LoserGrid.
+#
+# In Docker Compose the API service is named "api" and listens on 8080.
+# For the API running in Maven dev mode on the host, replace the target with
+# host.docker.internal:8080 (Docker Desktop; on Linux add
+# extra_hosts: ["host.docker.internal:host-gateway"] to the prometheus service).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: losergrid-api
+    metrics_path: /q/metrics
+    static_configs:
+      - targets: ["api:8080"]
+        # - targets: ["host.docker.internal:8080"]   # Maven dev mode on the host

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  LoserGrid Solr 9 schema: deterministic dynamic fields, never data-driven guessing.
+
+  The JSON flattener (losergrid-core) writes every entity property as p.<path>_<suffix>,
+  where the suffix encodes the JSON type. Solr only allows a wildcard at the start or end
+  of a dynamic field name, so the patterns below are *_<suffix>; they match both property
+  fields (p.address.city_s) and system fields (app_id_s, col_s, edges_in_ss).
+
+  Keep in sync with org.losergrid.core.index.SolrFieldType.
+-->
+<schema name="losergrid" version="1.7">
+
+  <uniqueKey>id</uniqueKey>
+
+  <!-- System fields -->
+  <field name="id" type="string" indexed="true" stored="true" required="true"/>
+  <field name="_version_" type="plong" indexed="false" stored="false" docValues="true"/>
+  <field name="_root_" type="string" indexed="true" stored="false" docValues="false"/>
+
+  <!-- Exact-match / sort strings (lowercased by the flattener) -->
+  <dynamicField name="*_s"    type="string"       indexed="true" stored="false" docValues="true"/>
+  <dynamicField name="*_ss"   type="string"       indexed="true" stored="false" docValues="true" multiValued="true"/>
+  <!-- Full-text strings for ql 'contains' (stored so atomic updates stay possible) -->
+  <dynamicField name="*_txt"  type="text_general" indexed="true" stored="true"/>
+  <dynamicField name="*_txts" type="text_general" indexed="true" stored="true" multiValued="true"/>
+  <!-- Numbers -->
+  <dynamicField name="*_l"    type="plong"        indexed="true" stored="false" docValues="true"/>
+  <dynamicField name="*_ls"   type="plong"        indexed="true" stored="false" docValues="true" multiValued="true"/>
+  <dynamicField name="*_d"    type="pdouble"      indexed="true" stored="false" docValues="true"/>
+  <dynamicField name="*_ds"   type="pdouble"      indexed="true" stored="false" docValues="true" multiValued="true"/>
+  <!-- Booleans -->
+  <dynamicField name="*_b"    type="boolean"      indexed="true" stored="false" docValues="true"/>
+  <dynamicField name="*_bs"   type="boolean"      indexed="true" stored="false" docValues="true" multiValued="true"/>
+  <!-- Timestamps -->
+  <dynamicField name="*_dt"   type="pdate"        indexed="true" stored="false" docValues="true"/>
+  <!-- Geo points: "lat,lon" -->
+  <dynamicField name="*_p"    type="location"     indexed="true" stored="false" docValues="true"/>
+
+  <!-- Field types -->
+  <fieldType name="string"  class="solr.StrField"   sortMissingLast="true"/>
+  <fieldType name="boolean" class="solr.BoolField"  sortMissingLast="true"/>
+  <fieldType name="plong"   class="solr.LongPointField"   docValues="true" sortMissingLast="true"/>
+  <fieldType name="pdouble" class="solr.DoublePointField" docValues="true" sortMissingLast="true"/>
+  <fieldType name="pdate"   class="solr.DatePointField"   docValues="true" sortMissingLast="true"/>
+  <fieldType name="location" class="solr.LatLonPointSpatialField" docValues="true"/>
+
+  <fieldType name="text_general" class="solr.TextField" positionIncrementGap="100">
+    <analyzer>
+      <tokenizer name="standard"/>
+      <filter name="lowercase"/>
+    </analyzer>
+  </fieldType>
+</schema>

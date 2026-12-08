@@ -1,0 +1,15 @@
+{
+  "name": "losergrid-sdk-check",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Runs the Apache Usergrid Node.js SDK against LoserGrid",
+  "scripts": {
+    "check": "node check.js"
+  },
+  "dependencies": {
+    "usergrid": "2.0.0-rc.2"
+  },
+  "overrides": {
+    "url-join": "0.0.1"
+  }
+}

@@ -1,0 +1,24 @@
+# Agent guide for Losergrid
+
+Read [README.md](README.md) and the design in [docs/LoserGrid-Architecture-and-Plan.html](docs/LoserGrid-Architecture-and-Plan.html) before making changes.
+
+## Build and test
+
+- `./mvnw verify` builds every module and runs the unit tests, the Testcontainers integration tests and the TCK (`losergrid-tck`). It needs Docker and must pass before you commit.
+- `losergrid-api` builds the Admin Portal (`losergrid-ui`, React + Vite) with Quarkus Quinoa, which runs `npm ci`, `npm test` and `npm run build`, so the build needs Node 24. The API ITs set `quarkus.quinoa.enabled=false`. Portal code conventions are in `losergrid-ui/README.md`.
+- `portal` is a reserved org name: `PortalRoutes` sends browser page loads under `/portal/` to the portal before the REST layer sees them.
+- `./mvnw test` runs only the unit tests (no Docker).
+- `./mvnw -pl <module> -am test` builds and tests a single module.
+- Dev stack: `docker compose up -d cassandra solr solr-init nats rustfs rustfs-init` (plain `docker compose up` also starts the `api` container, built from `docker/Dockerfile`). Run the API with `./mvnw -pl losergrid-api -am quarkus:dev`.
+
+## Rules
+
+- Cassandra is the only source of truth. Solr is derived and must be rebuildable from Cassandra.
+- Use pure CQL through the Apache Cassandra Java Driver 4.x. Don't add Thrift, a custom MVCC layer, or property shredding.
+- Solr field suffixes are defined in two places: `SolrFieldType` (losergrid-core) and `solr/configset/losergrid/conf/managed-schema.xml`. Keep them in sync.
+- Every CQL schema change goes in a new `losergrid-storage-cql/src/main/resources/cql/V00N__*.cql` file. Never edit a script that has already shipped.
+- Keep the Usergrid REST response envelope and semantics compatible. Use the TCK to prove it.
+- Version numbers live in the parent `pom.xml`. Before adding a dependency, check whether the Quarkus BOM already manages it.
+- Java package root: `org.losergrid`.
+- Every REST resource method declares who may call it with `@Access` (`org.losergrid.api.auth`). A method without it is restricted to the system administrator.
+- `losergrid-api/src/test/resources/application.properties` turns auth off for the Phase 1–4 tests. Tests of auth behavior use `AuthTestProfile`; the TCK runs the packaged server with auth on.

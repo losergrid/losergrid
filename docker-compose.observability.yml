@@ -1,0 +1,56 @@
+# Metrics and tracing stack. Use it on top of the main compose file:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.observability.yml up
+#
+# Prometheus  http://localhost:9090   (scrapes api:8080/q/metrics)
+# Grafana     http://localhost:3000   (anonymous viewer; admin password from GRAFANA_ADMIN_PASSWORD)
+# Jaeger UI   http://localhost:16686  (receives OTLP traces on 4317 gRPC / 4318 HTTP)
+services:
+  api:
+    # Override only: the api service is defined in docker-compose.yml.
+    environment:
+      QUARKUS_OTEL_SDK_DISABLED: "false"
+      QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+      QUARKUS_OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+      LOSERGRID_LOG_JSON: "true"
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    depends_on:
+      - prometheus
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Set GRAFANA_ADMIN_PASSWORD in your shell or .env; the fallback is for local use only.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.76.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+      - "4318:4318"
+
+volumes:
+  prometheus-data:
+  grafana-data:

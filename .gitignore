@@ -1,0 +1,33 @@
+# Maven
+target/
+!.mvn/wrapper/maven-wrapper.jar
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+release.properties
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+
+# OS
+.DS_Store
+
+# Quarkus / local env
+.quarkus/
+.env
+
+# Node (losergrid-ui)
+node_modules/
+dist/
+
+# Local docker volumes
+.data/
+
+# Local agent worktrees / state
+.claude/

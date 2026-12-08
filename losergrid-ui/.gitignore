@@ -1,0 +1,5 @@
+# Playwright output and per-run data written by global setup
+e2e/.run/
+test-results/
+playwright-report/
+blob-report/
