@@ -95,7 +95,7 @@ public class IndexingPipeline {
         }
 
         if (storage.isEnabled() && natsConnection != null && natsConfig.indexerEnabled()) {
-            this.activityWorker = new ActivityFanoutWorker(natsConnection, storage.activityFanout(), objectMapper);
+            this.activityWorker = new ActivityFanoutWorker(natsConnection, storage.activityFanout(), objectMapper, telemetry);
             this.activityWorker.start();
         }
     }
