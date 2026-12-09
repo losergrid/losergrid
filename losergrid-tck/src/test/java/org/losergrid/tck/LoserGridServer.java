@@ -136,6 +136,13 @@ public final class LoserGridServer implements BeforeAllCallback, ExtensionContex
                 "-Dlosergrid.auth.password-hash.memory-kib=1024",
                 "-Dlosergrid.auth.password-hash.iterations=1",
                 "-Dlosergrid.auth.permission-cache-ttl=PT0S",
+                // The suite logs in from one address, so only the per-identity failure limit is
+                // low (see RateLimitTckIT); the other limits are raised out of the way.
+                "-Dlosergrid.auth.rate-limit.window=PT6S",
+                "-Dlosergrid.auth.rate-limit.ip.max-attempts=1000000",
+                "-Dlosergrid.auth.rate-limit.ip.max-failures=1000000",
+                "-Dlosergrid.auth.rate-limit.identity.max-attempts=1000000",
+                "-Dlosergrid.auth.rate-limit.identity.max-failures=5",
                 "-jar", jar.toString()));
         Path log = Path.of(System.getProperty("losergrid.tck.server-log", "target/tck-server.log"));
         Files.createDirectories(log.toAbsolutePath().getParent());
