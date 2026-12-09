@@ -6,6 +6,7 @@ It's built on Apache Cassandra 5 (CQL) and Apache Solr 9.
 
 - **GitHub:** [github.com/losergrid](https://github.com/losergrid)
 - **Design:** [docs/LoserGrid-Architecture-and-Plan.html](docs/LoserGrid-Architecture-and-Plan.html)
+- **Internals:** [docs/losergrid-internals.html](docs/losergrid-internals.html), how it works today: data model, storage, request flows, auth, RBAC, portal and patterns
 
 > **Core rule:** Cassandra is the only source of truth. Solr is a derived index that can always be rebuilt from Cassandra.
 
@@ -36,7 +37,7 @@ losergrid/
 ├── losergrid-tck/            # Usergrid REST compatibility suite (Testcontainers)
 ├── losergrid-ui/             # Admin Portal (Phase 6)
 ├── sdk-check/                # Apache Usergrid Node.js SDK run against Losergrid
-└── docs/                     # Tutorial, architecture and implementation plan
+└── docs/                     # Tutorial, internals guide, architecture and plan
 ```
 
 ## Quickstart
