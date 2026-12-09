@@ -657,7 +657,7 @@ Next:
   observability (metrics, traces and a Grafana dashboard).
 - [`losergrid-tck`](../losergrid-tck/README.md): the compatibility tests, a precise description of
   every endpoint's behavior.
-- [Architecture and plan](LoserGrid-Architecture-and-Plan.html): how Losergrid is built on
-  Cassandra, Solr and NATS.
+- [Architecture and internals guide](https://losergrid.org/docs/internals/): how Losergrid is
+  built on Cassandra, Solr and NATS.
 
 To start over, `docker compose down -v` deletes all data.

@@ -1,6 +1,6 @@
 # Agent guide for Losergrid
 
-Read [README.md](README.md) and the design in [docs/LoserGrid-Architecture-and-Plan.html](docs/LoserGrid-Architecture-and-Plan.html) before making changes.
+Read [README.md](README.md) and the [architecture and internals guide](https://losergrid.org/docs/internals/) before making changes.
 
 ## Build and test
 

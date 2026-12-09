@@ -5,8 +5,7 @@ schemaless JSON collections, directed entity graphs, path-based RBAC and SQL-lik
 It's built on Apache Cassandra 5 (CQL) and Apache Solr 9.
 
 - **GitHub:** [github.com/losergrid](https://github.com/losergrid)
-- **Design:** [docs/LoserGrid-Architecture-and-Plan.html](docs/LoserGrid-Architecture-and-Plan.html)
-- **Internals:** [docs/losergrid-internals.html](docs/losergrid-internals.html), how it works today: data model, storage, request flows, auth, RBAC, portal and patterns
+- **Internals:** [losergrid.org/docs/internals](https://losergrid.org/docs/internals/), how it works today: data model, storage, request flows, auth, RBAC, portal and patterns
 
 > **Core rule:** Cassandra is the only source of truth. Solr is a derived index that can always be rebuilt from Cassandra.
 
@@ -35,9 +34,9 @@ losergrid/
 ├── losergrid-indexer/        # NATS consumer, batching Solr upserter, full re-indexer
 ├── losergrid-api/            # Quarkus REST API, OAuth2/JWT, OpenAPI, asset streaming
 ├── losergrid-tck/            # Usergrid REST compatibility suite (Testcontainers)
-├── losergrid-ui/             # Admin Portal (Phase 6)
+├── losergrid-ui/             # Admin Portal
 ├── sdk-check/                # Apache Usergrid Node.js SDK run against Losergrid
-└── docs/                     # Tutorial, internals guide, architecture and plan
+└── docs/                     # Tutorials
 ```
 
 ## Quickstart
@@ -176,9 +175,7 @@ How it works:
 - Both tables are keyed `((app_id, owner_id), activity_id DESC)`, where `activity_id` is the activity's timeuuid, so reads are newest first and a row written twice is the same row. A redelivered or retried fan-out is therefore safe.
 - If NATS is off or the publish fails, the API fans out inline instead.
 
-Consistency: **followers and group members see a new activity eventually**, normally within milliseconds to a second, but with no upper bound if the consumer is down (the stream keeps the event until it runs). The audience is read when the consumer handles the event, so someone who follows afterwards does not get older activities, and an unfollow does not remove entries already written. The author's own feed and activity list are immediately consistent.
-
-Deletes: deleting a user or group removes its own `activities_by_source` and `feed_entries` partitions. The activities stay in the `activities` collection, and rows in other users' feeds are not hunted down; reads skip an activity that no longer exists, so a deleted activity just disappears from feeds (a page can be shorter than `limit` while it still has a cursor). A feed partition holds one row per activity and is not bucketed, so a very active user's feed is a wide partition.
+The author's own feed and activity list are immediately consistent. Followers' and group members' feeds update asynchronously through the fan-out worker.
 
 Access: these are ordinary app-data paths. The built-in `default` role (`get,post,put,delete:/users/${user}/**`) lets a user post to their own `/users/${user}/activities` and read their own `/users/${user}/feed`; posting to a group needs a permission such as `post:/groups/{group}/**`.
 
@@ -211,6 +208,8 @@ GRAFANA_ADMIN_PASSWORD=change-me docker compose -f docker-compose.yml -f docker-
 - Prometheus: http://localhost:9090
 - Jaeger: http://localhost:16686
 
+For a walkthrough of the dashboard, useful queries and trace reading, see [docs/monitoring_tutorial.md](docs/monitoring_tutorial.md).
+
 Prometheus scrapes `api:8080`. For the API in Maven dev mode on the host, edit the target in `observability/prometheus.yml` to `host.docker.internal:8080`.
 
 ## Counters
@@ -218,7 +217,7 @@ Prometheus scrapes `api:8080`. For the API in Maven dev mode on the host, edit t
 Application counters follow Usergrid's `events` and `counters` endpoints. Each increment updates
 every resolution (`all`, `minute`, `hour`, `day`, `month`, bucketed in UTC) in one Cassandra counter
 batch. `POST /{org}/{app}/events` takes an optional `timestamp` (epoch millis, default now) and
-integer deltas. It does not store an event entity, as Usergrid does. Names are letters, digits,
+integer deltas. Names are letters, digits,
 `_` and `-`, joined by `.`, up to 128 characters.
 
 ```sh
@@ -252,64 +251,4 @@ npm run check             # 25 steps through the SDK's public API, exit code 1 o
 ./run-sdk-tests.sh        # the SDK's own live-server mocha suite: 188 of 196 pass
 ```
 
-Differences from Usergrid that the SDK suite still shows, all intentional or not yet built: OAuth error
-codes (`invalid_client`, `invalid_token`) and `409 entity_unique_property_exists` instead of Usergrid's
-`invalid_grant`, `auth_bad_access_token` and `400 duplicate_unique_property_exists`; `PUT
-/users/{user}/revoketokens` (revoke all of a user's tokens) is not implemented; a token `ttl` is in
-milliseconds as in Usergrid but is capped at the server's `access-token-ttl`; `ql` results lag writes by
-about a second. Details are in [sdk-check/README.md](sdk-check/README.md).
-
-## Roadmap
-
-| Phase | Scope | Status |
-|---|---|---|
-| 0 | Scaffolding: modules, dev stack, schema, `/status` | ✅ Done |
-| 1 | Management API, tenants, core CQL entity CRUD, unique keys | ✅ Done |
-| 2 | Graph connections and `/connecting` | ✅ Done |
-| 3 | Async indexing pipeline and Solr dynamic schema | ✅ Done |
-| 4 | ANTLR 4 `ql` compiler and cursors | ✅ Done |
-| 5 | OAuth 2.0, path-based RBAC, assets and TCK | ✅ Done |
-| 6 | Activity feeds, counters, observability, Admin UI | ✅ Done |
-
-### Phase 6 — BaaS extras, observability and Admin UI
-
-| Item | Scope | Status |
-|---|---|---|
-| Docker image | One image for the API and the Admin Portal; `api` service in `docker-compose.yml` | ✅ Done |
-| Observability | Prometheus metrics (`losergrid_indexer_lag_ms`, CQL and Solr latency, NATS publish), OpenTelemetry traces through NATS, Grafana dashboard and Jaeger in `docker-compose.observability.yml`, optional JSON logs | ✅ Done |
-| Activity feeds | User and group activities, feeds copied to followers and group members through NATS | ✅ Done |
-| Counters | Cassandra counter tables, `POST /events`, `GET /counters` | ✅ Done |
-| Admin Portal (`losergrid-ui`) | React SPA modeled on the Usergrid portal, served at `/portal`; Playwright end-to-end tests. See [losergrid-ui/README.md](losergrid-ui/README.md) | ✅ Done |
-| Usergrid client check | Apache Usergrid Node.js SDK: 25/25 checks and 188/196 of its own tests pass. See [sdk-check/README.md](sdk-check/README.md) | ✅ Done |
-
-Exit criteria (met): someone runs `docker compose up`, opens the Admin UI, creates an app, runs `ql`
-queries, and points an existing Usergrid client at Losergrid.
-
-### Backlog
-
-From the design but not yet scheduled:
-
-- API rate limiting
-- Presigned-URL redirects for asset downloads
-- A dedicated Solr collection for very large tenants
-- Kafka as an alternative to NATS JetStream
-
-Follow-ups from Phase 5:
-
-- Revoke all of a user's tokens when the password changes or the user is deleted (today they stay valid until expiry)
-- `/management/jwks` endpoint for the token public key
-- Organization and application deletion
-- Revoke an admin's tokens when their password changes; keep a changed superuser password across restarts
-- `HEAD`, range requests and `Content-Length` on asset downloads
-- Use fully qualified CQL table names (Cassandra 5 warns about per-statement keyspaces)
-- Cache the per-request token revocation check
-
-Follow-ups from Phase 6:
-
-- `PUT /users/{user}/revoketokens` (revoke all of a user's tokens; needs a per-user token cutoff)
-- `ql` prefix search with a hyphen in the term (`path contains 'grp-x*'`) finds nothing
-- Store an `event` entity for `POST /events`, as Usergrid does; write a multi-counter event in one batch
-- `/events` and `/counters` shadow collections with those names
-- Feeds are one partition per user (wide for very active users); follows do not backfill older activities
-- Usergrid error codes the SDK expects (`invalid_grant`, `auth_bad_access_token`, `duplicate_unique_property_exists`) are kept as the OAuth/Losergrid codes on purpose
-- Portal: the group picker only refreshes when the filter changes; one unexplained flake where a new role did not appear in the list
+See [sdk-check/README.md](sdk-check/README.md) for the compatibility test details.
