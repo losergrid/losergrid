@@ -6,6 +6,7 @@ import jakarta.ws.rs.core.Response;
 import org.jboss.resteasy.reactive.server.ServerExceptionMapper;
 import org.losergrid.core.api.ErrorResponse;
 import org.losergrid.core.exception.LoserGridException;
+import org.losergrid.core.exception.TooManyRequestsException;
 
 public class ApiExceptionMapper {
 
@@ -17,6 +18,9 @@ public class ApiExceptionMapper {
         if (e.statusCode() == 401 && !"invalid_client".equals(e.errorCode())) {
             rb.header(HttpHeaders.WWW_AUTHENTICATE,
                     "unauthorized".equals(e.errorCode()) ? "Bearer" : "Bearer error=\"invalid_token\"");
+        }
+        if (e instanceof TooManyRequestsException tooMany) {
+            rb.header(HttpHeaders.RETRY_AFTER, tooMany.retryAfterSeconds());
         }
         return rb.build();
     }

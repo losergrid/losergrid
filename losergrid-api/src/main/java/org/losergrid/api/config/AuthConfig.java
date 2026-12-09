@@ -29,6 +29,9 @@ public interface AuthConfig {
     @WithDefault("PT5S")
     Duration permissionCacheTtl();
 
+    /** Throttling of the public token endpoints. */
+    RateLimit rateLimit();
+
     Superuser superuser();
 
     Jwt jwt();
@@ -64,5 +67,50 @@ public interface AuthConfig {
 
         @WithDefault("1")
         int parallelism();
+    }
+
+    /**
+     * Token buckets held in memory on each API node: a bucket allows a burst of N and refills
+     * N per {@link #window()}. With several nodes the effective limit is N per node.
+     */
+    interface RateLimit {
+        @WithDefault("true")
+        boolean enabled();
+
+        /** Time over which a drained bucket refills completely. */
+        @WithDefault("PT1M")
+        Duration window();
+
+        /** Trust the last X-Forwarded-For entry as the client IP. Only enable behind a trusted proxy. */
+        @WithDefault("false")
+        boolean trustForwardedFor();
+
+        /** Upper bound on tracked keys per bucket set, to bound memory. */
+        @WithDefault("100000")
+        int maxKeys();
+
+        Ip ip();
+
+        Identity identity();
+
+        interface Ip {
+            /** Token requests per client IP per window, of any outcome. */
+            @WithDefault("120")
+            int maxAttempts();
+
+            /** Rejected credentials per client IP per window. */
+            @WithDefault("20")
+            int maxFailures();
+        }
+
+        interface Identity {
+            /** Token requests per username or client id (per org/app) per window, of any outcome. */
+            @WithDefault("30")
+            int maxAttempts();
+
+            /** Rejected credentials per username or client id (per org/app) per window. */
+            @WithDefault("5")
+            int maxFailures();
+        }
     }
 }

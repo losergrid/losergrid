@@ -125,6 +125,54 @@ production; without them each node signs with a temporary key. Passwords are has
 and stored outside the entity payload. Client credentials come from
 `POST /management/orgs/{org}/credentials` and `POST /management/orgs/{org}/apps/{app}/credentials`.
 
+### Rate limits on token endpoints
+
+Argon2id is deliberately expensive, so the public token endpoints (`/management/token` and
+`/{org}/{app}/token`, all grants) are throttled. Each request is checked against two keys:
+
+- the **client IP**, so one address cannot spray many accounts;
+- the **identity**: username or `client_id`, per org/app (`/management/token` has its own
+  scope), compared case-insensitively, so many addresses cannot hammer one account.
+  `refresh_token` requests have no account name and are limited by IP only.
+
+Each key has two token buckets: **attempts** (every request) and **failures** (rejected
+credentials only; 401 or `invalid_grant`). A bucket allows a burst of N and refills N per
+`window`. A request is refused when any of its buckets is empty; refused requests never reach
+password hashing. A successful login does not refund tokens or reset anything. The response is
+`429` with a `Retry-After` header (whole seconds) and the usual error body:
+
+```json
+{"error":"too_many_requests","error_description":"Too many authentication attempts; retry later"}
+```
+
+| Property (`losergrid.auth.rate-limit.`) | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Turns the limiter off when false |
+| `window` | `PT1M` | Time to refill a drained bucket completely |
+| `ip.max-attempts` / `ip.max-failures` | `120` / `20` | Per client IP, per window |
+| `identity.max-attempts` / `identity.max-failures` | `30` / `5` | Per username or client id, per window |
+| `trust-forwarded-for` | `false` | Take the client IP from `X-Forwarded-For` |
+| `max-keys` | `100000` | Bound on tracked keys per bucket set |
+
+**Client IP.** By default it is the socket peer address. Set `trust-forwarded-for=true` only when a
+trusted reverse proxy is the sole way to reach the API; the limiter then uses the *last*
+`X-Forwarded-For` entry, the one your proxy appended (earlier entries are client-controlled). Behind
+a proxy without this flag every user shares the proxy's IP.
+
+**Cluster behavior.** The limiter is per node and in memory. It needs no extra infrastructure and
+adds no Cassandra load to the login path, but the effective limit is N per node: with a load
+balancer spreading requests over K nodes an attacker gets up to K times the configured limits, and
+counters reset on restart. A shared Cassandra counter would make the limit exact, at the price of
+a write per login and a new failure mode when Cassandra is slow; for brute-force protection, a
+K-fold budget is acceptable, so size the limits with the node count in mind (or use sticky routing
+by client IP). If the key map is full of active keys (`max-keys`), keys not yet tracked are not
+limited; the IP keys still apply.
+
+**Trade-off.** Per-identity limits let an attacker lock a known username out for a while by failing
+logins on purpose. The lock-out is temporary (it lasts until the failure bucket refills) and
+refresh tokens, already issued access tokens and other accounts are unaffected. Limits on
+expensive writes are not implemented yet.
+
 Every app gets three roles. Permissions use Usergrid's grammar, `operations:path`, with Ant-style
 paths (`*` is one segment, `**` is any depth) and the `${user}` variable.
 
