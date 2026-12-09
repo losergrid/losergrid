@@ -570,7 +570,7 @@ public class EntityResource {
 
     /**
      * Usergrid's {@code PUT /users/{user}/revoketoken?token=...}: revokes one of the user's access
-     * tokens (what SDKs call on logout). Revoking all of a user's tokens is not supported yet.
+     * tokens (what SDKs call on logout). See {@link #revokeTokens} for all of them.
      */
     @PUT
     @Path("/{idOrName}/revoketoken")
@@ -593,6 +593,36 @@ public class EntityResource {
                 app.id().toString(),
                 null,
                 "/" + collection + "/" + user.uuid() + "/revoketoken",
+                List.of(),
+                null,
+                started);
+    }
+
+    /**
+     * Usergrid's {@code PUT /users/{user}/revoketokens}: ends every access and refresh token of the
+     * user (what SDKs call {@code logoutAllSessions}). Path RBAC limits callers to the user
+     * themself and app or org administrators. The user can log in again afterwards.
+     */
+    @PUT
+    @Path("/{idOrName}/revoketokens")
+    public UsergridResponse revokeTokens(
+            @PathParam("org") String orgName,
+            @PathParam("app") String appName,
+            @PathParam("collection") String rawCollection,
+            @PathParam("idOrName") String idOrName) {
+        long started = System.currentTimeMillis();
+        Application app = resolveApp(orgName, appName);
+        String collection = collectionOf(app, rawCollection);
+        if (!"users".equals(collection)) {
+            throw new NotFoundException("not_found", "Resource not found");
+        }
+        Entity user = requireEntity(app, collection, resolveMe(collection, idOrName));
+        auth.invalidateUserSessions(app.id(), user.uuid());
+        return UsergridResponse.of(
+                "revoked user tokens",
+                app.id().toString(),
+                null,
+                "/" + collection + "/" + user.uuid() + "/revoketokens",
                 List.of(),
                 null,
                 started);
@@ -622,6 +652,7 @@ public class EntityResource {
         switch (collection) {
             case "users" -> {
                 storage.auth().deleteUserPassword(app.id(), deleted.uuid());
+                auth.invalidateUserSessions(app.id(), deleted.uuid());
                 storage.rbac().deleteUser(app.id(), deleted.uuid());
                 activities.cleanup(app.id(), deleted.uuid());
             }

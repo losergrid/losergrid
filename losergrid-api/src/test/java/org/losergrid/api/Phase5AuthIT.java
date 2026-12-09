@@ -188,7 +188,9 @@ class Phase5AuthIT {
         as(dave).contentType(ContentType.JSON).body(Map.of("password", "dave-pass-2"))
                 .when().put("/acme/eats/users/dave").then().statusCode(200)
                 .body("entities[0]", not(hasKey("password")));
-        TestAuth.userToken("acme", "eats", "dave", "dave-pass-2");
+        // The change ended the old token; the new password gives a working one.
+        as(dave).when().get("/acme/eats/restaurants").then().statusCode(401).body("error", equalTo("invalid_token"));
+        dave = TestAuth.userToken("acme", "eats", "dave", "dave-pass-2");
 
         // A user token is valid only for its own app.
         as(dave).when().get("/acme/other/restaurants").then().statusCode(401)
@@ -286,7 +288,15 @@ class Phase5AuthIT {
         as(orgClient).when().get("/management/orgs/rival/apps").then().statusCode(403);
 
         // ---- 7. Refresh, revocation and tampering --------------------------------------------
-        String refresh = (String) daveLogin.get("refresh_token");
+        // dave's first refresh token predates his password change, so it is dead.
+        given().contentType(ContentType.JSON)
+                .body(Map.of("grant_type", "refresh_token", "refresh_token", daveLogin.get("refresh_token")))
+                .when().post("/acme/eats/token")
+                .then().statusCode(400).body("error", equalTo("invalid_grant"));
+        String refresh = given().contentType(ContentType.JSON)
+                .body(Map.of("grant_type", "password", "username", "dave", "password", "dave-pass-2"))
+                .when().post("/acme/eats/token")
+                .then().statusCode(200).extract().path("refresh_token");
         String daveRefreshed = given().contentType(ContentType.JSON)
                 .body(Map.of("grant_type", "refresh_token", "refresh_token", refresh))
                 .when().post("/acme/eats/token")

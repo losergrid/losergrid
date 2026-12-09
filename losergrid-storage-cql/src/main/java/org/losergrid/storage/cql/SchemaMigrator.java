@@ -21,7 +21,8 @@ public final class SchemaMigrator {
             "cql/V004__reindex_metadata.cql",
             "cql/V005__auth_and_rbac.cql",
             "cql/V006__activities.cql",
-            "cql/V007__counters.cql");
+            "cql/V007__counters.cql",
+            "cql/V008__session_versions.cql");
 
     private final CqlSession session;
 

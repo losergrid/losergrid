@@ -35,6 +35,18 @@ class JwtServiceTest {
     }
 
     @Test
+    void sessionVersionRoundTripsAndDefaultsToZero() {
+        String id = UUID.randomUUID().toString();
+        Principal withVersion = jwt.verify(jwt.issue(Principal.Type.ADMIN, id, "root", null, null, false,
+                Duration.ofMinutes(5), 1_700_000_000_123L).token());
+        assertThat(withVersion.sessionVersion()).isEqualTo(1_700_000_000_123L);
+
+        Principal without = jwt.verify(jwt.issue(Principal.Type.ADMIN, id, "root", null, null, false,
+                Duration.ofMinutes(5)).token());
+        assertThat(without.sessionVersion()).isZero();
+    }
+
+    @Test
     void sysadminClaim() {
         String token = jwt.issue(Principal.Type.ADMIN, UUID.randomUUID().toString(), "root", null, null,
                 true, Duration.ofMinutes(5)).token();

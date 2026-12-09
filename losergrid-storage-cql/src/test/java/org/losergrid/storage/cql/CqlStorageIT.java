@@ -346,6 +346,27 @@ class CqlStorageIT {
     }
 
     @Test
+    void sessionVersionsStartAtZeroAndOnlyIncrease() {
+        AuthRepository auth = new AuthRepository(session, KEYSPACE);
+        String key = "user:" + UUID.randomUUID() + ":" + UUID.randomUUID();
+        assertThat(auth.sessionVersion(key)).isZero();
+
+        long first = auth.bumpSessionVersion(key);
+        assertThat(first).isPositive();
+        assertThat(auth.sessionVersion(key)).isEqualTo(first);
+
+        long second = auth.bumpSessionVersion(key);
+        assertThat(second).isGreaterThan(first);
+        assertThat(auth.sessionVersion(key)).isEqualTo(second);
+        assertThat(auth.sessionVersion(key + "x")).isZero();
+
+        auth.storeRefreshToken(new AuthRepository.RefreshToken(
+                "rt-sv", "user", "u", "dave", "org", UUID.randomUUID(), java.time.Instant.now(), second), 60);
+        assertThat(auth.findRefreshToken("rt-sv")).get()
+                .extracting(AuthRepository.RefreshToken::sessionVersion).isEqualTo(second);
+    }
+
+    @Test
     void rbacRepositoryLinksBothDirectionsAndCascades() {
         RbacRepository rbac = new RbacRepository(session, KEYSPACE);
         UUID appId = UUID.randomUUID();
