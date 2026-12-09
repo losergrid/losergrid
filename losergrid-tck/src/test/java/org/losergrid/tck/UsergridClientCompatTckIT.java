@@ -235,8 +235,8 @@ class UsergridClientCompatTckIT extends TckSupport {
         anonymous().contentType(ContentType.JSON)
                 .body(Map.of("grant_type", "password", "username", "dave", "password", "new-pw"))
                 .when().post(t.path("/token")).then().statusCode(200);
-        // A user cannot skip the old password.
-        as(dave).contentType(ContentType.JSON).body(Map.of("newpassword", "x"))
+        // A user cannot skip the old password. The change ended dave's old token, so log in again.
+        as(userToken(t, "dave", "new-pw")).contentType(ContentType.JSON).body(Map.of("newpassword", "x"))
                 .when().put(t.path("/users/dave/password")).then().statusCode(400);
     }
 

@@ -3,6 +3,7 @@ package org.losergrid.api.auth;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.vertx.core.http.HttpServerRequest;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -10,6 +11,7 @@ import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.MultivaluedMap;
@@ -22,25 +24,28 @@ import jakarta.ws.rs.core.MultivaluedMap;
 public class ManagementTokenResource {
 
     private final AuthService auth;
+    private final AuthRateLimiter limiter;
     private final ObjectMapper mapper;
 
     @Inject
-    public ManagementTokenResource(AuthService auth, ObjectMapper mapper) {
+    public ManagementTokenResource(AuthService auth, AuthRateLimiter limiter, ObjectMapper mapper) {
         this.auth = auth;
+        this.limiter = limiter;
         this.mapper = mapper;
     }
 
     @POST
     @Consumes(MediaType.APPLICATION_JSON)
-    public ObjectNode tokenJson(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, JsonNode body) {
-        return token(TokenRequest.fromJson(body, authorization));
+    public ObjectNode tokenJson(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, JsonNode body,
+                                @Context HttpServerRequest request) {
+        return token(TokenRequest.fromJson(body, authorization), request);
     }
 
     @POST
     @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
     public ObjectNode tokenForm(@HeaderParam(HttpHeaders.AUTHORIZATION) String authorization,
-                                MultivaluedMap<String, String> form) {
-        return token(TokenRequest.fromForm(form, authorization));
+                                MultivaluedMap<String, String> form, @Context HttpServerRequest request) {
+        return token(TokenRequest.fromForm(form, authorization), request);
     }
 
     @POST
@@ -60,12 +65,15 @@ public class ManagementTokenResource {
         return ok();
     }
 
-    private ObjectNode token(TokenRequest req) {
+    private ObjectNode token(TokenRequest req, HttpServerRequest request) {
         String grant = req.grantType();
+        String ip = limiter.clientIp(request);
         return switch (grant) {
-            case "password" -> auth.adminPasswordGrant(req.get("username"), req.get("password"));
-            case "client_credentials" -> auth.managementClientGrant(req.get("client_id"), req.get("client_secret"));
-            case "refresh_token" -> auth.refreshGrant(req.get("refresh_token"), null);
+            case "password" -> limiter.guard(ip, "mgmt:user:" + req.get("username"),
+                    () -> auth.adminPasswordGrant(req.get("username"), req.get("password")));
+            case "client_credentials" -> limiter.guard(ip, "mgmt:client:" + req.get("client_id"),
+                    () -> auth.managementClientGrant(req.get("client_id"), req.get("client_secret")));
+            case "refresh_token" -> limiter.guard(ip, null, () -> auth.refreshGrant(req.get("refresh_token"), null));
             default -> throw TokenRequest.unsupported(grant);
         };
     }

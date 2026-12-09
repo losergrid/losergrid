@@ -14,6 +14,7 @@ import java.util.UUID;
  * @param sysadmin  true for the system administrator
  * @param jti       token ID, used for revocation
  * @param expiresAt token expiry
+ * @param sessionVersion the session version the token was issued under (claim {@code sv}); 0 if absent
  */
 public record Principal(
         Type type,
@@ -23,7 +24,13 @@ public record Principal(
         UUID appId,
         boolean sysadmin,
         String jti,
-        Instant expiresAt) {
+        Instant expiresAt,
+        long sessionVersion) {
+
+    public Principal(Type type, String subjectId, String username, String orgName, UUID appId,
+                     boolean sysadmin, String jti, Instant expiresAt) {
+        this(type, subjectId, username, orgName, appId, sysadmin, jti, expiresAt, 0L);
+    }
 
     /** Token subject type, carried in the JWT {@code type} claim. */
     public enum Type {
@@ -31,6 +38,11 @@ public record Principal(
 
         public String claim() {
             return name().toLowerCase(java.util.Locale.ROOT);
+        }
+
+        /** The type for a {@code type} claim value. */
+        public static Type fromClaim(String claim) {
+            return valueOf(claim.toUpperCase(java.util.Locale.ROOT));
         }
     }
 

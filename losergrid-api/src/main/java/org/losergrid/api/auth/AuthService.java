@@ -67,15 +67,37 @@ public class AuthService {
             }
         }
 
-        if (config.enabled() && storage.isEnabled() && config.superuser().password().isPresent()) {
-            String username = config.superuser().username();
-            String password = config.superuser().password().get();
-            Optional<AdminUser> existing = storage.auth().findAdminUser(username);
-            if (existing.isEmpty() || !existing.get().sysadmin()
-                    || !hasher.verify(password, existing.get().passwordHash())) {
-                storage.auth().upsertSysadmin(username, hasher.hash(password));
-                LOG.infof("System administrator '%s' is ready", username);
-            }
+        if (config.enabled() && storage.isEnabled()) {
+            bootstrapSuperuser(config.superuser().username(), config.superuser().password(),
+                    config.superuser().passwordReset());
+        }
+    }
+
+    /**
+     * Creates the system administrator with the configured password if it does not exist. An
+     * existing system administrator keeps its stored password, so a password changed through the
+     * API survives restarts. With {@code reset} set, the stored password is overwritten with the
+     * configured one (WARN is logged). Does nothing when no password is configured.
+     */
+    public void bootstrapSuperuser(String username, Optional<String> configuredPassword, boolean reset) {
+        if (configuredPassword.isEmpty()) {
+            return;
+        }
+        String password = configuredPassword.get();
+        Optional<AdminUser> existing = storage.auth().findAdminUser(username);
+        if (existing.isEmpty()) {
+            storage.auth().upsertSysadmin(username, hasher.hash(password));
+            LOG.infof("System administrator '%s' created from the configured password", username);
+        } else if (reset) {
+            storage.auth().upsertSysadmin(username, hasher.hash(password));
+            // A reset is a password change: end the sessions issued under the old password.
+            storage.auth().bumpSessionVersion(adminKey(username));
+            LOG.warnf("losergrid.auth.superuser.password-reset is true: overwrote the stored password of "
+                    + "system administrator '%s' with the configured password. Set it back to false.", username);
+        } else if (!existing.get().sysadmin()) {
+            LOG.warnf("User '%s' exists but is not a system administrator, and the configured superuser "
+                    + "password is not applied. Set losergrid.auth.superuser.password-reset=true once to "
+                    + "make it the system administrator with the configured password.", username);
         }
     }
 
@@ -198,6 +220,12 @@ public class AuthService {
         if (expectAdmin != isAdmin || (!expectAdmin && !app.id().equals(stored.appId()))) {
             throw new BadRequestException("invalid_grant", "Refresh token is not valid for this endpoint");
         }
+        if (stored.sessionVersion() < storage.auth().sessionVersion(
+                sessionKey(Principal.Type.fromClaim(stored.tokenType()), stored.username(), stored.appId(),
+                        stored.subjectId()))) {
+            storage.auth().consumeRefreshToken(hash);
+            throw new BadRequestException("invalid_grant", "Refresh token is no longer valid");
+        }
         if (!storage.auth().consumeRefreshToken(hash)) {
             throw new BadRequestException("invalid_grant", "Refresh token has already been used");
         }
@@ -263,7 +291,59 @@ public class AuthService {
         if (storage.auth().isAccessTokenRevoked(p.jti())) {
             throw new UnauthorizedException("invalid_token", "Access token has been revoked");
         }
+        String key = sessionKey(p.type(), p.username(), p.appId(), p.subjectId());
+        if (key != null && p.sessionVersion() < storage.auth().sessionVersion(key)) {
+            throw new UnauthorizedException("invalid_token", "Access token has been revoked");
+        }
         return p;
+    }
+
+    // ---- Session invalidation ----------------------------------------------------------------
+
+    /**
+     * Every admin and app-user token carries the principal's session version ({@code sv}); the
+     * version lives in {@code session_versions} and is read from Cassandra on each authenticated
+     * request and refresh (one partition read, never cached, so a bump takes effect on every
+     * node as soon as the write is visible at the driver's consistency level). Bumping it ends
+     * all access and refresh tokens issued before.
+     */
+    static String adminKey(String username) {
+        return "admin:" + AuthRepository.normalizeUsername(username);
+    }
+
+    static String userKey(UUID appId, UUID userId) {
+        return "user:" + appId + ":" + userId;
+    }
+
+    /** The session version key of a token holder; null for clients, which are not versioned. */
+    private static String sessionKey(Principal.Type type, String username, UUID appId, String subjectId) {
+        return switch (type) {
+            case ADMIN -> username == null ? null : adminKey(username);
+            case USER -> appId == null || subjectId == null ? null : userKey(appId, UUID.fromString(subjectId));
+            default -> null;
+        };
+    }
+
+    private long currentVersion(Principal.Type type, String username, UUID appId, String subjectId) {
+        String key = sessionKey(type, username, appId, subjectId);
+        return key == null ? 0L : storage.auth().sessionVersion(key);
+    }
+
+    /** Ends every access and refresh token of an admin user. */
+    public void invalidateAdminSessions(String username) {
+        storage.auth().bumpSessionVersion(adminKey(username));
+    }
+
+    /** Ends every access and refresh token of an app user (password change, deletion, revoke-all). */
+    public void invalidateUserSessions(UUID appId, UUID userId) {
+        storage.auth().bumpSessionVersion(userKey(appId, userId));
+    }
+
+    /** Replaces an admin user's password and ends all of that admin's sessions. */
+    public void setAdminPassword(String username, String newPassword) {
+        validatePassword(newPassword);
+        storage.auth().updateAdminPassword(username, hasher.hash(newPassword));
+        invalidateAdminSessions(username);
     }
 
     // ---- Credentials -------------------------------------------------------------------------
@@ -301,6 +381,7 @@ public class AuthService {
     public void setUserPassword(UUID appId, UUID userId, String password) {
         validatePassword(password);
         storage.auth().setUserPassword(appId, userId, hasher.hash(password));
+        invalidateUserSessions(appId, userId);
     }
 
     /** Creates an admin user with an Argon2id password hash. */
@@ -356,7 +437,8 @@ public class AuthService {
 
     private ObjectNode tokenResponse(Principal.Type type, String subject, String username, String org,
                                      UUID appId, boolean sysadmin, boolean withRefresh, Duration ttl) {
-        JwtService.Issued issued = jwt.issue(type, subject, username, org, appId, sysadmin, ttl);
+        long version = currentVersion(type, username, appId, subject);
+        JwtService.Issued issued = jwt.issue(type, subject, username, org, appId, sysadmin, ttl, version);
         ObjectNode node = mapper.createObjectNode();
         node.put("access_token", issued.token());
         node.put("token_type", "Bearer");
@@ -364,7 +446,7 @@ public class AuthService {
         if (withRefresh) {
             String refresh = SecureTokens.generate(32);
             storage.auth().storeRefreshToken(new RefreshToken(
-                    SecureTokens.sha256Hex(refresh), type.claim(), subject, username, org, appId, Instant.now()),
+                    SecureTokens.sha256Hex(refresh), type.claim(), subject, username, org, appId, Instant.now(), version),
                     (int) Math.min(Integer.MAX_VALUE, config.refreshTokenTtl().toSeconds()));
             node.put("refresh_token", refresh);
         }

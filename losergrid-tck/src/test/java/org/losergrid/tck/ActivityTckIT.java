@@ -74,5 +74,11 @@ class ActivityTckIT extends TckSupport {
         eventually(Duration.ofSeconds(15), () ->
                 as(token).when().get(t.path("/users/sam/feed")).then().statusCode(200)
                         .body("count", equalTo(1)));
+
+        // Fan-out delivery is visible in the low-cardinality metrics (no ids in tags).
+        String metrics = anonymous().when().get("/q/metrics").then().statusCode(200).extract().asString();
+        org.assertj.core.api.Assertions.assertThat(metrics)
+                .contains("losergrid_activity_fanout_delivered_total")
+                .contains("losergrid_activity_fanout_pending");
     }
 }

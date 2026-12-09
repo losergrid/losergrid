@@ -69,6 +69,7 @@ Configuration (environment variables read by `docker-compose.yml`):
 | Variable | Default | Purpose |
 |---|---|---|
 | `LOSERGRID_SUPERUSER_PASSWORD` | `superuser` | Password of the `superuser` system administrator. Change it for anything but a local trial |
+| `LOSERGRID_AUTH_SUPERUSER_PASSWORD`, `LOSERGRID_AUTH_SUPERUSER_PASSWORD_RESET` | unset, `false` | Bootstrap password of the system administrator, and the reset switch described above. `docker-compose.yml` passes only `LOSERGRID_SUPERUSER_PASSWORD` to the `api` container, so add the reset variable there to use it with compose |
 | `LOSERGRID_JWT_PRIVATE_KEY`, `LOSERGRID_JWT_PUBLIC_KEY` | unset | PEM keys (Ed25519 or RSA). Without them the API signs tokens with a temporary key, so tokens expire on every restart |
 
 **Next: [the tutorial](docs/tutorial.md)** builds a small app step by step: users and login,
@@ -98,6 +99,14 @@ container after code changes with `docker compose up -d --build api`.
 Auth is on by default (`losergrid.auth.enabled=true`). Dev mode creates a system administrator
 `superuser` / `superuser`; in other environments set `losergrid.auth.superuser.password`.
 
+The configured superuser password is a bootstrap value. The system administrator is created with
+it only when it does not exist yet. After that, a restart keeps the stored password, including one
+changed with `PUT /management/users/{username}/password`, even if the configured value is still
+the old one. To overwrite the stored password on purpose, set
+`losergrid.auth.superuser.password-reset=true` (env `LOSERGRID_AUTH_SUPERUSER_PASSWORD_RESET=true`).
+It is off by default and logs a WARN at each overwrite; set it back to `false` afterwards. With no
+password configured, no system administrator is created.
+
 ```sh
 # Admin token, then an org with its first admin, then an app
 TOKEN=$(curl -s localhost:8080/management/token -H 'Content-Type: application/json' \
@@ -117,12 +126,75 @@ curl -s localhost:8080/acme/eats/token -H 'Content-Type: application/json' \
 | `POST /management/token` | `password` (admin users), `client_credentials` (org credentials), `refresh_token` |
 | `POST /{org}/{app}/token` | `password` (app `/users`), `client_credentials` (app or org credentials), `refresh_token` |
 | `POST …/token/revoke` | Revokes an access or refresh token |
+| `PUT /{org}/{app}/users/{user}/revoketoken?token=` | Revokes one of the user's tokens (SDK `logout`) |
+| `PUT /{org}/{app}/users/{user}/revoketokens` | Revokes every access and refresh token of the user (SDK `logoutAllSessions`). Allowed for the user themself and for app and org administrators |
+
+**Session invalidation.** Each admin user and each app user has a session version in the
+`session_versions` table (`admin:<username>`, `user:<appId>:<userId>`; epoch milliseconds of the
+last bump, 0 if none). Admin and user access tokens carry it in the `sv` claim, and refresh tokens
+store it. Every authenticated request and every `refresh_token` grant reads the current version
+(one partition read) and refuses a token whose version is older: access tokens get `401
+invalid_token`, refresh grants get `400 invalid_grant`. The version is bumped by an admin password
+change or reset, an app-user password change (`PUT /users/{user}/password` or a `password` field on
+an entity update), deleting a user, `revoketokens`, and a bootstrap reset of the superuser password.
+A fresh login after the bump gets a token with the new version. Client-credential tokens are not
+versioned. There is no cache: a bump is effective on every node as soon as the write is visible at
+the driver's consistency level, so the staleness bound is Cassandra replication, not a TTL.
+Tokens issued before this feature carry no `sv` (read as 0) and stay valid until their first bump.
 
 Tokens are EdDSA-signed JWTs with `sub`, `type` (`admin`, `user` or `client`), `org`, `app` and
 `username`. Set `losergrid.auth.jwt.private-key` and `public-key` (PEM, Ed25519 or RSA) in
 production; without them each node signs with a temporary key. Passwords are hashed with Argon2id
 and stored outside the entity payload. Client credentials come from
 `POST /management/orgs/{org}/credentials` and `POST /management/orgs/{org}/apps/{app}/credentials`.
+
+### Rate limits on token endpoints
+
+Argon2id is deliberately expensive, so the public token endpoints (`/management/token` and
+`/{org}/{app}/token`, all grants) are throttled. Each request is checked against two keys:
+
+- the **client IP**, so one address cannot spray many accounts;
+- the **identity**: username or `client_id`, per org/app (`/management/token` has its own
+  scope), compared case-insensitively, so many addresses cannot hammer one account.
+  `refresh_token` requests have no account name and are limited by IP only.
+
+Each key has two token buckets: **attempts** (every request) and **failures** (rejected
+credentials only; 401 or `invalid_grant`). A bucket allows a burst of N and refills N per
+`window`. A request is refused when any of its buckets is empty; refused requests never reach
+password hashing. A successful login does not refund tokens or reset anything. The response is
+`429` with a `Retry-After` header (whole seconds) and the usual error body:
+
+```json
+{"error":"too_many_requests","error_description":"Too many authentication attempts; retry later"}
+```
+
+| Property (`losergrid.auth.rate-limit.`) | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Turns the limiter off when false |
+| `window` | `PT1M` | Time to refill a drained bucket completely |
+| `ip.max-attempts` / `ip.max-failures` | `120` / `20` | Per client IP, per window |
+| `identity.max-attempts` / `identity.max-failures` | `30` / `5` | Per username or client id, per window |
+| `trust-forwarded-for` | `false` | Take the client IP from `X-Forwarded-For` |
+| `max-keys` | `100000` | Bound on tracked keys per bucket set |
+
+**Client IP.** By default it is the socket peer address. Set `trust-forwarded-for=true` only when a
+trusted reverse proxy is the sole way to reach the API; the limiter then uses the *last*
+`X-Forwarded-For` entry, the one your proxy appended (earlier entries are client-controlled). Behind
+a proxy without this flag every user shares the proxy's IP.
+
+**Cluster behavior.** The limiter is per node and in memory. It needs no extra infrastructure and
+adds no Cassandra load to the login path, but the effective limit is N per node: with a load
+balancer spreading requests over K nodes an attacker gets up to K times the configured limits, and
+counters reset on restart. A shared Cassandra counter would make the limit exact, at the price of
+a write per login and a new failure mode when Cassandra is slow; for brute-force protection, a
+K-fold budget is acceptable, so size the limits with the node count in mind (or use sticky routing
+by client IP). If the key map is full of active keys (`max-keys`), keys not yet tracked are not
+limited; the IP keys still apply.
+
+**Trade-off.** Per-identity limits let an attacker lock a known username out for a while by failing
+logins on purpose. The lock-out is temporary (it lasts until the failure bucket refills) and
+refresh tokens, already issued access tokens and other accounts are unaffected. Limits on
+expensive writes are not implemented yet.
 
 Every app gets three roles. Permissions use Usergrid's grammar, `operations:path`, with Ant-style
 paths (`*` is one segment, `**` is any depth) and the `${user}` variable.
@@ -171,9 +243,9 @@ Usergrid-compatible activity streams for users and groups.
 How it works:
 
 - Posting writes the `activity` entity, a `user/group -activities-> activity` edge, a row in `activities_by_source` and, for a user, the author's own `feed_entries` row, then returns. Those are visible at once (read your own writes).
-- It then publishes an `ActivityEvent` on its own JetStream stream (`LOSERGRID_ACTIVITIES`, subject `activities.fanout`, durable `losergrid-activity-fanout`), separate from the Solr indexing events. `ActivityFanoutWorker` (`losergrid-indexer`, started with the Solr worker when `losergrid.nats.indexer-enabled=true`) reads the followers of the author (users with a `following` edge) or the members of the group, and writes one `feed_entries` row each, in chunks of 200 with concurrent async writes. Messages that fail five deliveries go to the DLQ stream (`dlq.losergrid.activities.fanout`).
+- It then publishes an `ActivityEvent` on its own JetStream stream (`LOSERGRID_ACTIVITIES`, subject `activities.fanout`, durable `losergrid-activity-fanout`), separate from the Solr indexing events. `ActivityFanoutWorker` (`losergrid-indexer`, started with the Solr worker when `losergrid.nats.indexer-enabled=true`) reads the followers of the author (users with a `following` edge) or the members of the group, and writes one `feed_entries` row each, in chunks of 200 with concurrent async writes. Messages that fail five deliveries go to the DLQ stream (`dlq.losergrid.activities.fanout`). A message is terminated only after the DLQ publish is acknowledged; if the DLQ publish fails (three quick tries), the worker naks it with a 5 s delay so JetStream redelivers it, and counts and logs the failure. JetStream stops redelivering at the delivery limit, so if the DLQ stays down that long the event remains in `LOSERGRID_ACTIVITIES` (the error log names its stream sequence) for manual replay.
 - Both tables are keyed `((app_id, owner_id), activity_id DESC)`, where `activity_id` is the activity's timeuuid, so reads are newest first and a row written twice is the same row. A redelivered or retried fan-out is therefore safe.
-- If NATS is off or the publish fails, the API fans out inline instead.
+- If NATS is off, the API fans out inline. If the publish fails, the API retries it (3 tries), then fans out inline (3 tries; the fan-out is idempotent). If every attempt fails, the post returns `503 activity_fanout_unavailable` instead of success, and `losergrid_activity_fanout_inline_total{outcome="error"}` counts it. The activity and the author's feed row are already stored, so the client should not repost it. There is no durable pending-fan-out record: a crash between the Cassandra writes and the publish still loses the fan-out (follow-up).
 
 The author's own feed and activity list are immediately consistent. Followers' and group members' feeds update asynchronously through the fan-out worker.
 
@@ -193,6 +265,12 @@ Access: these are ordinary app-data paths. The built-in `default` role (`get,pos
 | `losergrid_session_cql_requests_seconds_*` | histogram | Cassandra driver `cql-requests` (includes retries); tag `session` |
 | `losergrid_solr_query_seconds_*` | histogram | Solr queries in the `ql` path; tag `outcome` = `success`/`error` |
 | `losergrid_nats_publish_seconds_*` | histogram | NATS JetStream publishes; tag `outcome` = `success`/`error` |
+| `losergrid_activity_fanout_delivered_total` | counter | Activity fan-out events written to feeds and acked |
+| `losergrid_activity_fanout_failed_total` | counter | Fan-out attempts that failed (each retry counts) or unreadable events |
+| `losergrid_activity_fanout_dead_lettered_total` | counter | Fan-out events moved to the DLQ stream and terminated |
+| `losergrid_activity_fanout_dlq_publish_failures_total` | counter | Failed DLQ publishes; the event is nak'ed and redelivered, not lost. Alert on any increase |
+| `losergrid_activity_fanout_pending` | gauge | Fan-out events not yet acked (pending plus in flight), refreshed every 5 s; a steadily rising value means a stuck or slow consumer |
+| `losergrid_activity_fanout_inline_total` | counter | API-side inline fan-out after a failed publish; tag `outcome` = `success`/`error` (`error` means the post got a 503) |
 
 **Tracing.** OpenTelemetry is off by default (`quarkus.otel.sdk.disabled=true`). Turn it on with `QUARKUS_OTEL_SDK_DISABLED=false` and `QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT=http://<collector>:4317`. A request trace holds the HTTP span, `cassandra.execute`/`cassandra.prepare`, `solr.query` and `nats.publish`. The trace context travels in NATS message headers; the indexer's `indexer.index_batch` span is a separate trace with a link to each producing request.
 
