@@ -36,6 +36,19 @@ public final class Telemetry {
     /** Latency of NATS JetStream publishes; tag {@code outcome}. */
     public static final String NATS_PUBLISH = "losergrid.nats.publish";
 
+    /** Activity fan-out events written to feeds and acknowledged. */
+    public static final String ACTIVITY_DELIVERED = "losergrid.activity.fanout.delivered";
+    /** Fan-out attempts that failed (each retry counts) or whose payload was unreadable. */
+    public static final String ACTIVITY_FAILED = "losergrid.activity.fanout.failed";
+    /** Fan-out events moved to the DLQ stream and terminated. */
+    public static final String ACTIVITY_DEAD_LETTERED = "losergrid.activity.fanout.dead.lettered";
+    /** Failed attempts to publish a fan-out event to the DLQ stream (the event is kept for redelivery). */
+    public static final String ACTIVITY_DLQ_PUBLISH_FAILURES = "losergrid.activity.fanout.dlq.publish.failures";
+    /** Fan-out events published but not yet acknowledged (pending plus in flight); a gauge. */
+    public static final String ACTIVITY_PENDING = "losergrid.activity.fanout.pending";
+    /** API-side fan-out fallback after the NATS publish failed; tag {@code outcome}. */
+    public static final String ACTIVITY_INLINE = "losergrid.activity.fanout.inline";
+
     private static final String INSTRUMENTATION = "org.losergrid";
 
     private final MeterRegistry registry;
@@ -108,6 +121,34 @@ public final class Telemetry {
 
     public void indexingFailure() {
         failures.increment();
+    }
+
+    public void activityDelivered() {
+        registry.counter(ACTIVITY_DELIVERED).increment();
+    }
+
+    public void activityFailed() {
+        registry.counter(ACTIVITY_FAILED).increment();
+    }
+
+    public void activityDeadLettered() {
+        registry.counter(ACTIVITY_DEAD_LETTERED).increment();
+    }
+
+    public void activityDlqPublishFailed() {
+        registry.counter(ACTIVITY_DLQ_PUBLISH_FAILURES).increment();
+    }
+
+    /** Counts one inline fan-out (publish fallback) with {@code outcome} {@code success} or {@code error}. */
+    public void activityInline(boolean success) {
+        registry.counter(ACTIVITY_INLINE, "outcome", success ? "success" : "error").increment();
+    }
+
+    /** Registers the backlog gauge; the caller must keep {@code pending} strongly reachable. */
+    public void registerActivityPending(java.util.concurrent.atomic.AtomicLong pending) {
+        io.micrometer.core.instrument.Gauge.builder(ACTIVITY_PENDING, pending, java.util.concurrent.atomic.AtomicLong::get)
+                .description("Activity fan-out events not yet acknowledged")
+                .register(registry);
     }
 
     /** Starts a timed, traced operation made current on this thread. Close it when done. */

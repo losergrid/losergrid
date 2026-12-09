@@ -5,14 +5,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.time.Duration;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.jboss.logging.Logger;
 import org.losergrid.api.config.CqlStorage;
 import org.losergrid.api.config.IndexingPipeline;
 import org.losergrid.core.event.ActivityEvent;
 import org.losergrid.core.exception.BadRequestException;
+import org.losergrid.core.exception.ServiceUnavailableException;
 import org.losergrid.core.model.Entity;
 import org.losergrid.core.model.Page;
+import org.losergrid.indexer.Telemetry;
 import org.losergrid.storage.cql.FeedRepository;
 
 /**
@@ -31,16 +35,27 @@ public class ActivityService {
     /** Edge verb linking a user or group to the activities it posted. */
     public static final String ACTIVITIES = "activities";
     public static final String FEED = "feed";
+    static final int RETRY_ATTEMPTS = 3;
 
     private final CqlStorage storage;
     private final IndexingPipeline indexing;
     private final ObjectMapper mapper;
+    private final Telemetry telemetry;
+    private final Duration retryPause;
 
     @Inject
-    public ActivityService(CqlStorage storage, IndexingPipeline indexing, ObjectMapper mapper) {
+    public ActivityService(CqlStorage storage, IndexingPipeline indexing, ObjectMapper mapper,
+                           Telemetry telemetry) {
+        this(storage, indexing, mapper, telemetry, Duration.ofMillis(100));
+    }
+
+    ActivityService(CqlStorage storage, IndexingPipeline indexing, ObjectMapper mapper,
+                    Telemetry telemetry, Duration retryPause) {
         this.storage = storage;
         this.indexing = indexing;
         this.mapper = mapper;
+        this.telemetry = telemetry;
+        this.retryPause = retryPause;
     }
 
     /** True for the collections that own activities and feeds. */
@@ -120,14 +135,57 @@ public class ActivityService {
 
     private void fanOut(UUID appId, UUID activityId, Entity source) {
         ActivityEvent event = new ActivityEvent(appId, activityId, source.collection(), source.uuid());
-        if (indexing.publishActivity(event)) {
+        deliver(event, indexing.isNatsEnabled(), indexing::publishActivity,
+                () -> storage.activityFanout().fanOut(appId, activityId, source.collection(), source.uuid()));
+    }
+
+    /**
+     * Gets an activity to its audience, or fails loudly.
+     *
+     * <p>The normal path publishes the event for the fan-out consumer. If the publish fails, it is
+     * retried; if it still fails, the fan-out runs inline (it is idempotent, so a retry or a later
+     * consumer delivery is harmless), also with retries. If every attempt fails the request fails
+     * with 503 instead of reporting success for fan-out work that was lost. The activity and the
+     * author's own feed row are already stored, so the error tells the client not to repost.
+     * When NATS is disabled, inline fan-out is the intended path.
+     */
+    void deliver(ActivityEvent event, boolean natsEnabled, Predicate<ActivityEvent> publish, Runnable inline) {
+        if (natsEnabled) {
+            for (int attempt = 1; attempt <= RETRY_ATTEMPTS; attempt++) {
+                if (publish.test(event)) {
+                    return;
+                }
+                pause(attempt);
+            }
+        }
+        RuntimeException last = null;
+        for (int attempt = 1; attempt <= RETRY_ATTEMPTS; attempt++) {
+            try {
+                inline.run();
+                telemetry.activityInline(true);
+                return;
+            } catch (RuntimeException e) {
+                last = e;
+                LOG.warnf(e, "Inline activity fan-out failed for activity %s (attempt %d of %d)",
+                        event.activityId(), attempt, RETRY_ATTEMPTS);
+                pause(attempt);
+            }
+        }
+        telemetry.activityInline(false);
+        LOG.errorf(last, "Activity %s was stored but its fan-out could not be delivered", event.activityId());
+        throw new ServiceUnavailableException("activity_fanout_unavailable",
+                "Activity " + event.activityId() + " was stored but could not be delivered to followers; "
+                        + "do not repost it, try again later", last);
+    }
+
+    private void pause(int attempt) {
+        if (retryPause.isZero() || attempt >= RETRY_ATTEMPTS) {
             return;
         }
-        // No NATS (or the publish failed): fan out inline so followers still get the activity.
         try {
-            storage.activityFanout().fanOut(appId, activityId, source.collection(), source.uuid());
-        } catch (RuntimeException e) {
-            LOG.errorf(e, "Inline activity fan-out failed for activity %s", activityId);
+            Thread.sleep(retryPause.toMillis() * attempt);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
