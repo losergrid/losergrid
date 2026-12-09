@@ -70,6 +70,7 @@ Configuration (environment variables read by `docker-compose.yml`):
 | Variable | Default | Purpose |
 |---|---|---|
 | `LOSERGRID_SUPERUSER_PASSWORD` | `superuser` | Password of the `superuser` system administrator. Change it for anything but a local trial |
+| `LOSERGRID_AUTH_SUPERUSER_PASSWORD`, `LOSERGRID_AUTH_SUPERUSER_PASSWORD_RESET` | unset, `false` | Bootstrap password of the system administrator, and the reset switch described above. `docker-compose.yml` passes only `LOSERGRID_SUPERUSER_PASSWORD` to the `api` container, so add the reset variable there to use it with compose |
 | `LOSERGRID_JWT_PRIVATE_KEY`, `LOSERGRID_JWT_PUBLIC_KEY` | unset | PEM keys (Ed25519 or RSA). Without them the API signs tokens with a temporary key, so tokens expire on every restart |
 
 **Next: [the tutorial](docs/tutorial.md)** builds a small app step by step: users and login,
@@ -98,6 +99,14 @@ container after code changes with `docker compose up -d --build api`.
 
 Auth is on by default (`losergrid.auth.enabled=true`). Dev mode creates a system administrator
 `superuser` / `superuser`; in other environments set `losergrid.auth.superuser.password`.
+
+The configured superuser password is a bootstrap value. The system administrator is created with
+it only when it does not exist yet. After that, a restart keeps the stored password, including one
+changed with `PUT /management/users/{username}/password`, even if the configured value is still
+the old one. To overwrite the stored password on purpose, set
+`losergrid.auth.superuser.password-reset=true` (env `LOSERGRID_AUTH_SUPERUSER_PASSWORD_RESET=true`).
+It is off by default and logs a WARN at each overwrite; set it back to `false` afterwards. With no
+password configured, no system administrator is created.
 
 ```sh
 # Admin token, then an org with its first admin, then an app
@@ -299,7 +308,7 @@ Follow-ups from Phase 5:
 - Revoke all of a user's tokens when the password changes or the user is deleted (today they stay valid until expiry)
 - `/management/jwks` endpoint for the token public key
 - Organization and application deletion
-- Revoke an admin's tokens when their password changes; keep a changed superuser password across restarts
+- Revoke an admin's tokens when their password changes
 - `HEAD`, range requests and `Content-Length` on asset downloads
 - Use fully qualified CQL table names (Cassandra 5 warns about per-statement keyspaces)
 - Cache the per-request token revocation check

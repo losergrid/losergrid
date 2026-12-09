@@ -39,8 +39,20 @@ public interface AuthConfig {
         @WithDefault("superuser")
         String username();
 
-        /** The system administrator is created at startup only when a password is set. */
+        /**
+         * Initial password of the system administrator. It is used only when the system
+         * administrator does not exist yet; later changes made through the API survive restarts.
+         * Without a password, no system administrator is created.
+         */
         Optional<String> password();
+
+        /**
+         * When true, every startup overwrites the stored password of the system administrator
+         * with {@link #password()}. Operator recovery switch; off by default. A WARN is logged
+         * each time it overwrites a password.
+         */
+        @WithDefault("false")
+        boolean passwordReset();
     }
 
     interface Jwt {

@@ -67,15 +67,35 @@ public class AuthService {
             }
         }
 
-        if (config.enabled() && storage.isEnabled() && config.superuser().password().isPresent()) {
-            String username = config.superuser().username();
-            String password = config.superuser().password().get();
-            Optional<AdminUser> existing = storage.auth().findAdminUser(username);
-            if (existing.isEmpty() || !existing.get().sysadmin()
-                    || !hasher.verify(password, existing.get().passwordHash())) {
-                storage.auth().upsertSysadmin(username, hasher.hash(password));
-                LOG.infof("System administrator '%s' is ready", username);
-            }
+        if (config.enabled() && storage.isEnabled()) {
+            bootstrapSuperuser(config.superuser().username(), config.superuser().password(),
+                    config.superuser().passwordReset());
+        }
+    }
+
+    /**
+     * Creates the system administrator with the configured password if it does not exist. An
+     * existing system administrator keeps its stored password, so a password changed through the
+     * API survives restarts. With {@code reset} set, the stored password is overwritten with the
+     * configured one (WARN is logged). Does nothing when no password is configured.
+     */
+    public void bootstrapSuperuser(String username, Optional<String> configuredPassword, boolean reset) {
+        if (configuredPassword.isEmpty()) {
+            return;
+        }
+        String password = configuredPassword.get();
+        Optional<AdminUser> existing = storage.auth().findAdminUser(username);
+        if (existing.isEmpty()) {
+            storage.auth().upsertSysadmin(username, hasher.hash(password));
+            LOG.infof("System administrator '%s' created from the configured password", username);
+        } else if (reset) {
+            storage.auth().upsertSysadmin(username, hasher.hash(password));
+            LOG.warnf("losergrid.auth.superuser.password-reset is true: overwrote the stored password of "
+                    + "system administrator '%s' with the configured password. Set it back to false.", username);
+        } else if (!existing.get().sysadmin()) {
+            LOG.warnf("User '%s' exists but is not a system administrator, and the configured superuser "
+                    + "password is not applied. Set losergrid.auth.superuser.password-reset=true once to "
+                    + "make it the system administrator with the configured password.", username);
         }
     }
 
