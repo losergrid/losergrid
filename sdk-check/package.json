@@ -4,7 +4,8 @@
   "private": true,
   "description": "Runs the Apache Usergrid Node.js SDK against LoserGrid",
   "scripts": {
-    "check": "node check.js"
+    "check": "node check.js",
+    "tutorial": "node tutorial.js"
   },
   "dependencies": {
     "usergrid": "2.0.0-rc.2"

@@ -35,7 +35,8 @@ losergrid/
 ├── losergrid-api/            # Quarkus REST API, OAuth2/JWT, OpenAPI, asset streaming
 ├── losergrid-tck/            # Usergrid REST compatibility suite (Testcontainers)
 ├── losergrid-ui/             # Admin Portal (Phase 6)
-└── docs/                     # Architecture and implementation plan
+├── sdk-check/                # Apache Usergrid Node.js SDK run against Losergrid
+└── docs/                     # Tutorial, architecture and implementation plan
 ```
 
 ## Quickstart
@@ -69,6 +70,9 @@ Configuration (environment variables read by `docker-compose.yml`):
 |---|---|---|
 | `LOSERGRID_SUPERUSER_PASSWORD` | `superuser` | Password of the `superuser` system administrator. Change it for anything but a local trial |
 | `LOSERGRID_JWT_PRIVATE_KEY`, `LOSERGRID_JWT_PUBLIC_KEY` | unset | PEM keys (Ed25519 or RSA). Without them the API signs tokens with a temporary key, so tokens expire on every restart |
+
+**Next: [the tutorial](docs/tutorial.md)** builds a small app step by step: users and login,
+entities, `ql`, connections, roles, assets, activities, counters and the Usergrid Node.js SDK.
 
 `docker compose down` stops the stack and keeps the data; `docker compose down -v` wipes it.
 The compose file uses fixed development credentials for RustFS: do not expose it as is.

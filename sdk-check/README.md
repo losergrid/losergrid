@@ -31,6 +31,7 @@ docker compose up -d --build                 # from the repository root; superus
 cd sdk-check && npm ci --ignore-scripts
 eval "$(./setup.sh)"                         # creates org "sdkcheck" and app "sdkapp" with curl, prints the env vars
 npm run check                                # PASS/FAIL per step; exit code 1 on any failure
+npm run tutorial                             # chapter 12 of docs/tutorial.md
 ./run-sdk-tests.sh                           # the SDK's own mocha suite (see below)
 ```
 

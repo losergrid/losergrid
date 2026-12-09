@@ -81,6 +81,7 @@
             <losergrid.tck.server-jar>${project.basedir}/../losergrid-api/target/quarkus-app/quarkus-run.jar</losergrid.tck.server-jar>
             <losergrid.tck.solr-conf>${project.basedir}/../solr/configset/losergrid/conf</losergrid.tck.solr-conf>
             <losergrid.tck.server-log>${project.build.directory}/tck-server.log</losergrid.tck.server-log>
+            <losergrid.tck.tutorial>${project.basedir}/../docs/tutorial.md</losergrid.tck.tutorial>
           </systemPropertyVariables>
         </configuration>
         <executions>
