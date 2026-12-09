@@ -81,7 +81,7 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
                         <SelectValue placeholder="Select organization" />
                     </SelectTrigger>
                     <SelectContent>
-                        {(me?.organizations ?? []).map((o) => (
+                        {(me?.accessibleOrganizations ?? []).map((o) => (
                             <SelectItem key={o} value={o}>
                                 {o}
                             </SelectItem>

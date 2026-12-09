@@ -54,6 +54,9 @@ export interface AdminUser {
     name?: string
     /** Names of the organizations this admin belongs to. */
     organizations: string[]
+    /** Organizations the portal offers: all of them for a system admin, else `organizations`. */
+    accessibleOrganizations: string[]
+    sysadmin?: boolean
     [property: string]: unknown
 }
 

@@ -62,12 +62,14 @@ const indexRoute = createRoute({
     path: '/',
     beforeLoad: async () => {
         const me = await queryClient.ensureQueryData(meQuery)
-        const org = me.organizations[0]
+        const org = me.accessibleOrganizations[0]
         if (org) throw redirect({ to: '/$org', params: { org } })
     },
     component: () => (
         <p className="text-muted-foreground">
-            This admin account does not belong to any organization yet.
+            No organizations yet. A system admin can create one with
+            <code className="mx-1">POST /management/organizations</code>; any other admin must be
+            added to one.
         </p>
     ),
 })

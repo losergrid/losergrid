@@ -11,7 +11,7 @@ export function TopBar({ onMenu }: { onMenu: () => void }) {
     const { data: me } = useMe()
     const { org } = useCurrentApp()
     const navigate = useNavigate()
-    const profileOrg = org || me?.organizations[0]
+    const profileOrg = org || me?.accessibleOrganizations[0]
 
     async function doLogout() {
         await logout()
