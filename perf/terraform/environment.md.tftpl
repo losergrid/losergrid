@@ -1,0 +1,6 @@
+DigitalOcean ${region}, Losergrid ${git_ref}
+Cassandra 5.0: ${cassandra_nodes} x ${cassandra_size}, heap ${cassandra_heap}, replication factor ${rf} (NetworkTopologyStrategy), docker, host network, data on the droplet's local SSD
+Losergrid API: ${api_nodes} x ${api_size}, Java 25, -XX:MaxRAMPercentage=70
+Solr 9 (SolrCloud, embedded ZooKeeper, heap 3g), NATS JetStream, RustFS: 1 x ${services_size}
+Load generator (k6 1.4.2, Prometheus, Grafana): 1 x ${loadgen_size}
+All traffic over a private VPC in one region.

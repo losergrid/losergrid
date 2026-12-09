@@ -31,3 +31,9 @@ dist/
 
 # Local agent worktrees / state
 .claude/
+
+# Performance harness output
+perf/results/
+perf/terraform/.terraform/
+perf/terraform/*.tfstate*
+perf/terraform/terraform.tfvars

@@ -1,0 +1,42 @@
+#!/bin/bash
+# Losergrid API node ${index}, built from ${git_ref}. Node 0 creates the schema; the others
+# start without migrating and restart until the schema exists.
+set -euxo pipefail
+exec > /var/log/losergrid-perf.log 2>&1
+${common}
+
+git clone '${git_url}' /opt/losergrid
+cd /opt/losergrid
+git checkout '${git_ref}'
+git rev-parse HEAD > /root/COMMIT
+DOCKER_BUILDKIT=1 docker build -t losergrid-api -f docker/Dockerfile .
+
+cat > /root/jwt-private.pem <<'PEM'
+${jwt_private}
+PEM
+cat > /root/jwt-public.pem <<'PEM'
+${jwt_public}
+PEM
+
+# Wait for Cassandra and Solr.
+until nc -z '${split(":", split(",", cassandra)[0])[0]}' 9042; do sleep 10; done
+until curl -sf 'http://${services_ip}:8983/solr/admin/collections?action=LIST' | grep -q losergrid; do sleep 10; done
+
+docker run -d --name api --restart unless-stopped --network host \
+  -e JAVA_OPTS="-XX:MaxRAMPercentage=70" \
+  -e LOSERGRID_CASSANDRA_CONTACT_POINTS='${cassandra}' \
+  -e LOSERGRID_CASSANDRA_LOCAL_DATACENTER=dc1 \
+  -e LOSERGRID_CASSANDRA_REPLICATION="${replication}" \
+  -e LOSERGRID_CASSANDRA_MIGRATE_ON_STARTUP=${index == 0 ? "true" : "false"} \
+  -e LOSERGRID_SOLR_URL='http://${services_ip}:8983/solr' \
+  -e LOSERGRID_NATS_URL='nats://${services_ip}:4222' \
+  -e LOSERGRID_S3_ENDPOINT='http://${services_ip}:9000' \
+  -e LOSERGRID_S3_ACCESS_KEY=losergrid \
+  -e LOSERGRID_S3_SECRET_KEY=losergrid-dev-secret \
+  -e LOSERGRID_AUTH_SUPERUSER_PASSWORD='${superuser_password}' \
+  -e LOSERGRID_AUTH_JWT_PRIVATE_KEY="$(cat /root/jwt-private.pem)" \
+  -e LOSERGRID_AUTH_JWT_PUBLIC_KEY="$(cat /root/jwt-public.pem)" \
+  losergrid-api
+
+until curl -sf http://localhost:8080/q/health/ready > /dev/null; do sleep 5; done
+echo "api ${index} ready" > /root/READY

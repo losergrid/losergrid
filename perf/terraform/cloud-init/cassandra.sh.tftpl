@@ -1,0 +1,32 @@
+#!/bin/bash
+# Cassandra node ${index}. Node 0 is the seed; the others join it one at a time.
+set -euxo pipefail
+exec > /var/log/losergrid-perf.log 2>&1
+${common}
+
+# The load generator runs nodetool here over SSH.
+echo '${trimspace(loadgen_pubkey)}' >> /root/.ssh/authorized_keys
+
+SEED='${seed}'
+if [ -n "$SEED" ]; then
+  until nc -z "$SEED" 9042; do sleep 10; done
+  # Bootstrap one node at a time: node N starts about N minutes after the seed is up.
+  sleep $(( ${index} * 75 ))
+fi
+
+mkdir -p /var/lib/cassandra && chown 999:999 /var/lib/cassandra
+docker run -d --name cassandra --restart unless-stopped --network host \
+  --ulimit nofile=100000:100000 --ulimit memlock=-1:-1 \
+  -v /var/lib/cassandra:/var/lib/cassandra \
+  -e CASSANDRA_CLUSTER_NAME=losergrid-perf \
+  -e CASSANDRA_DC=dc1 -e CASSANDRA_RACK=rack1 \
+  -e CASSANDRA_ENDPOINT_SNITCH=GossipingPropertyFileSnitch \
+  -e CASSANDRA_LISTEN_ADDRESS="$PRIVATE_IP" \
+  -e CASSANDRA_BROADCAST_ADDRESS="$PRIVATE_IP" \
+  -e CASSANDRA_RPC_ADDRESS=0.0.0.0 \
+  -e CASSANDRA_BROADCAST_RPC_ADDRESS="$PRIVATE_IP" \
+  -e CASSANDRA_SEEDS="$${SEED:-$PRIVATE_IP}" \
+  -e MAX_HEAP_SIZE=${heap} -e HEAP_NEWSIZE=800M \
+  cassandra:5.0
+
+echo "cassandra ${index} started" > /root/READY
