@@ -35,5 +35,6 @@ The server needs a system administrator, because every suite creates its own org
 | `GraphTckIT` | Connections, `/connecting`, disconnect, cascade cleanup on delete |
 | `QueryTckIT` | Async Solr indexing, `ql` operators, full text, geo, sort, cursors, `ql` over connections |
 | `AuthRbacTckIT` | Built-in roles, `guest` enforcement, `/users/${user}` isolation, no self-escalation, groups, per-user grants, app clients, refresh and revoke |
+| `SessionInvalidationTckIT` | Old access and refresh tokens fail after an admin password change or reset, an app-user password change (endpoint and entity update), user deletion and `revoketokens`; a fresh login works |
 | `AssetTckIT` | Binary PUT/GET round trip through S3 with `file-metadata` |
 | `TutorialTckIT` | Runs every shell step of [`docs/tutorial.md`](../docs/tutorial.md) (needs `bash`, `curl` and `jq`; skipped without them) |

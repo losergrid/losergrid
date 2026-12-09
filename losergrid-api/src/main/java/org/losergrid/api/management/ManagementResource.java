@@ -96,7 +96,7 @@ public class ManagementResource {
                 throw new BadRequestException("invalid_grant", "Old password is not correct");
             }
         }
-        storage.auth().updateAdminPassword(admin.username(), auth.hasher().hash(newPassword));
+        auth.setAdminPassword(admin.username(), newPassword);
         ObjectNode data = mapper.createObjectNode();
         data.put("username", admin.username());
         return envelope("put", started, data);

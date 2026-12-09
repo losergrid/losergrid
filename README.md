@@ -118,6 +118,21 @@ curl -s localhost:8080/acme/eats/token -H 'Content-Type: application/json' \
 | `POST /management/token` | `password` (admin users), `client_credentials` (org credentials), `refresh_token` |
 | `POST /{org}/{app}/token` | `password` (app `/users`), `client_credentials` (app or org credentials), `refresh_token` |
 | `POST …/token/revoke` | Revokes an access or refresh token |
+| `PUT /{org}/{app}/users/{user}/revoketoken?token=` | Revokes one of the user's tokens (SDK `logout`) |
+| `PUT /{org}/{app}/users/{user}/revoketokens` | Revokes every access and refresh token of the user (SDK `logoutAllSessions`). Allowed for the user themself and for app and org administrators |
+
+**Session invalidation.** Each admin user and each app user has a session version in the
+`session_versions` table (`admin:<username>`, `user:<appId>:<userId>`; epoch milliseconds of the
+last bump, 0 if none). Admin and user access tokens carry it in the `sv` claim, and refresh tokens
+store it. Every authenticated request and every `refresh_token` grant reads the current version
+(one partition read) and refuses a token whose version is older: access tokens get `401
+invalid_token`, refresh grants get `400 invalid_grant`. The version is bumped by an admin password
+change or reset, an app-user password change (`PUT /users/{user}/password` or a `password` field on
+an entity update), deleting a user, `revoketokens`, and a bootstrap reset of the superuser password.
+A fresh login after the bump gets a token with the new version. Client-credential tokens are not
+versioned. There is no cache: a bump is effective on every node as soon as the write is visible at
+the driver's consistency level, so the staleness bound is Cassandra replication, not a TTL.
+Tokens issued before this feature carry no `sv` (read as 0) and stay valid until their first bump.
 
 Tokens are EdDSA-signed JWTs with `sub`, `type` (`admin`, `user` or `client`), `org`, `app` and
 `username`. Set `losergrid.auth.jwt.private-key` and `public-key` (PEM, Ed25519 or RSA) in
@@ -254,8 +269,7 @@ npm run check             # 25 steps through the SDK's public API, exit code 1 o
 
 Differences from Usergrid that the SDK suite still shows, all intentional or not yet built: OAuth error
 codes (`invalid_client`, `invalid_token`) and `409 entity_unique_property_exists` instead of Usergrid's
-`invalid_grant`, `auth_bad_access_token` and `400 duplicate_unique_property_exists`; `PUT
-/users/{user}/revoketokens` (revoke all of a user's tokens) is not implemented; a token `ttl` is in
+`invalid_grant`, `auth_bad_access_token` and `400 duplicate_unique_property_exists`; a token `ttl` is in
 milliseconds as in Usergrid but is capped at the server's `access-token-ttl`; `ql` results lag writes by
 about a second. Details are in [sdk-check/README.md](sdk-check/README.md).
 
@@ -296,17 +310,15 @@ From the design but not yet scheduled:
 
 Follow-ups from Phase 5:
 
-- Revoke all of a user's tokens when the password changes or the user is deleted (today they stay valid until expiry)
 - `/management/jwks` endpoint for the token public key
 - Organization and application deletion
-- Revoke an admin's tokens when their password changes; keep a changed superuser password across restarts
+- Keep a changed superuser password across restarts
 - `HEAD`, range requests and `Content-Length` on asset downloads
 - Use fully qualified CQL table names (Cassandra 5 warns about per-statement keyspaces)
 - Cache the per-request token revocation check
 
 Follow-ups from Phase 6:
 
-- `PUT /users/{user}/revoketokens` (revoke all of a user's tokens; needs a per-user token cutoff)
 - `ql` prefix search with a hyphen in the term (`path contains 'grp-x*'`) finds nothing
 - Store an `event` entity for `POST /events`, as Usergrid does; write a multi-counter event in one batch
 - `/events` and `/counters` shadow collections with those names

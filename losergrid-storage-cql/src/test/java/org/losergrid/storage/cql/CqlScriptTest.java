@@ -81,8 +81,17 @@ class CqlScriptTest {
     }
 
     @Test
+    void sessionVersionMigrationIsIdempotent() {
+        List<String> statements = CqlScript.fromClasspath("cql/V008__session_versions.cql").statements();
+
+        assertThat(statements).hasSize(2);
+        assertThat(statements.get(0)).startsWith("CREATE TABLE IF NOT EXISTS session_versions");
+        assertThat(statements.get(1)).isEqualTo("ALTER TABLE refresh_tokens ADD IF NOT EXISTS session_version bigint");
+    }
+
+    @Test
     void schemaMigratorRunsEveryScriptInOrder() {
-        assertThat(SchemaMigrator.SCRIPTS).last().isEqualTo("cql/V007__counters.cql");
+        assertThat(SchemaMigrator.SCRIPTS).last().isEqualTo("cql/V008__session_versions.cql");
         assertThat(SchemaMigrator.SCRIPTS).isSorted();
     }
 

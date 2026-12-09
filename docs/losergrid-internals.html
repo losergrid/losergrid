@@ -1414,6 +1414,7 @@ OpenAPI is served at <code>/q/openapi</code>.</p>
 <tr><td><code>POST /{org}/{app}/token</code></td><td>public</td><td>App user password, app or org <code>client_credentials</code>, <code>refresh_token</code>; optional <code>ttl</code> (ms)</td></tr>
 <tr><td><code>POST|GET /{org}/{app}/token/revoke</code></td><td>public</td><td>Revoke an app token</td></tr>
 <tr><td><code>PUT /{org}/{app}/users/{u}/revoketoken?token=</code></td><td>app data</td><td>Revoke one of that user's tokens (Usergrid SDK logout)</td></tr>
+<tr><td><code>PUT /{org}/{app}/users/{u}/revoketokens</code></td><td>app data</td><td>Revoke every token of that user by bumping its session version (<code>logoutAllSessions</code>)</td></tr>
 </table>
 
 <h3>Management</h3>

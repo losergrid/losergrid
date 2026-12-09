@@ -77,7 +77,6 @@ directory and installs its dev dependencies there (mocha 5.2, should) with `--ig
 | 3 x `authenticateApp()` with bad credentials | Expects Usergrid's `invalid_grant` / "invalid username or password". Losergrid returns the OAuth 2.0 code `invalid_client` (401) | Intentional |
 | `usingAuth()` bad token | Expects `auth_bad_access_token`. Losergrid returns `invalid_token` | Intentional (codes are asserted by the TCK and the Admin Portal) |
 | `UsergridUser.create()` duplicate username | Expects `duplicate_unique_property_exists` (400). Losergrid returns `entity_unique_property_exists` (409) | Intentional |
-| `logoutAllSessions()` | Calls `PUT /users/{user}/revoketokens` (revoke every token of the user). Not implemented; `revoketoken` (one token) is | Not supported yet. Needs a per-user token cutoff, see the README backlog |
 | `UsergridResponse` `headers` | Test bug on modern Node: lodash 4.0's `_.assign` no longer copies `IncomingMessage.headers`, so `response.headers` is undefined | SDK / Node issue |
 | `UsergridAsset` "init from piped writable stream" | Test bug on modern Node: `fs.writeFile` without a callback throws | SDK / Node issue |
 
@@ -93,6 +92,7 @@ Each change has a test in `losergrid-tck/src/test/java/org/losergrid/tck/Usergri
 | SDK addresses entities by their `type` (`PUT /dish/{uuid}` for the `dishes` collection) | A path segment that is not a collection but is the singular of one maps to that collection, in the resource and in RBAC path matching |
 | `GET /users/me` | Returns the token's user (`path: /users`). Other callers get 404 `service_resource_not_found` |
 | `PUT /users/{user}/revoketoken?token=` (logout) | Revokes that token. The token must belong to the user. Action `revoked user token` |
+| `PUT /users/{user}/revoketokens` (`logoutAllSessions()`, log out everywhere) | Bumps the user's session version, which ends every access and refresh token issued before. Allowed for the user and for app or org admins. Action `revoked user tokens`. Test: `SessionInvalidationTckIT` |
 | Multipart `POST /{collection}` and `PUT /{collection}/{id}` (`file` and `name` parts) | Stored as binary assets, like a raw body `PUT` |
 | `POST /{coll}/{id}/{verb}/{uuid}` (target by UUID only) and `DELETE` of the same | Looks the target up in any collection |
 | `GET /{coll}/{id}/connections/{verb}` | Alias of `GET /{coll}/{id}/{verb}` |

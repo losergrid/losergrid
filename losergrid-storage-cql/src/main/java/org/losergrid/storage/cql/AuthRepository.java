@@ -40,7 +40,12 @@ public final class AuthRepository {
     /** Stored refresh token, keyed by the SHA-256 of the opaque token. */
     public record RefreshToken(
             String tokenHash, String tokenType, String subjectId, String username,
-            String orgName, UUID appId, Instant issuedAt) {
+            String orgName, UUID appId, Instant issuedAt, long sessionVersion) {
+
+        public RefreshToken(String tokenHash, String tokenType, String subjectId, String username,
+                            String orgName, UUID appId, Instant issuedAt) {
+            this(tokenHash, tokenType, subjectId, username, orgName, appId, issuedAt, 0L);
+        }
     }
 
     private final CqlSession session;
@@ -74,6 +79,9 @@ public final class AuthRepository {
     private final PreparedStatement deleteRefreshIfExists;
     private final PreparedStatement insertRevoked;
     private final PreparedStatement selectRevoked;
+    private final PreparedStatement selectSessionVersion;
+    private final PreparedStatement insertSessionVersion;
+    private final PreparedStatement casSessionVersion;
 
     public AuthRepository(CqlSession session, String keyspace) {
         this.session = Objects.requireNonNull(session, "session");
@@ -107,13 +115,17 @@ public final class AuthRepository {
         deleteUserPassword = prep("DELETE FROM user_credentials WHERE app_id = ? AND user_id = ?");
 
         insertRefresh = prep("INSERT INTO refresh_tokens "
-                + "(token_hash, token_type, subject_id, username, org_name, app_id, issued_at) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?) USING TTL ?");
-        selectRefresh = prep("SELECT token_hash, token_type, subject_id, username, org_name, app_id, issued_at "
+                + "(token_hash, token_type, subject_id, username, org_name, app_id, issued_at, session_version) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?) USING TTL ?");
+        selectRefresh = prep("SELECT token_hash, token_type, subject_id, username, org_name, app_id, issued_at, "
+                + "session_version "
                 + "FROM refresh_tokens WHERE token_hash = ?");
         deleteRefreshIfExists = prep("DELETE FROM refresh_tokens WHERE token_hash = ? IF EXISTS");
         insertRevoked = prep("INSERT INTO revoked_tokens (jti, revoked_at) VALUES (?, ?) USING TTL ?");
         selectRevoked = prep("SELECT jti FROM revoked_tokens WHERE jti = ?");
+        selectSessionVersion = prep("SELECT version FROM session_versions WHERE principal_key = ?");
+        insertSessionVersion = prep("INSERT INTO session_versions (principal_key, version) VALUES (?, ?) IF NOT EXISTS");
+        casSessionVersion = prep("UPDATE session_versions SET version = ? WHERE principal_key = ? IF version = ?");
     }
 
     private PreparedStatement prep(String cql) {
@@ -284,7 +296,7 @@ public final class AuthRepository {
     public void storeRefreshToken(RefreshToken token, int ttlSeconds) {
         session.execute(insertRefresh.bind(
                 token.tokenHash(), token.tokenType(), token.subjectId(), token.username(),
-                token.orgName(), token.appId(), token.issuedAt(), ttlSeconds));
+                token.orgName(), token.appId(), token.issuedAt(), token.sessionVersion(), ttlSeconds));
     }
 
     public Optional<RefreshToken> findRefreshToken(String tokenHash) {
@@ -299,7 +311,8 @@ public final class AuthRepository {
                 row.getString("username"),
                 row.getString("org_name"),
                 row.getUuid("app_id"),
-                row.getInstant("issued_at")));
+                row.getInstant("issued_at"),
+                row.isNull("session_version") ? 0L : row.getLong("session_version")));
     }
 
     /**
@@ -317,6 +330,33 @@ public final class AuthRepository {
 
     public boolean isAccessTokenRevoked(String jti) {
         return session.execute(selectRevoked.bind(jti)).one() != null;
+    }
+
+    // ---- Session versions --------------------------------------------------------------------
+
+    /** The principal's current session version, or 0 if it was never bumped. One partition read. */
+    public long sessionVersion(String principalKey) {
+        Row row = session.execute(selectSessionVersion.bind(principalKey)).one();
+        return row == null || row.isNull("version") ? 0L : row.getLong("version");
+    }
+
+    /**
+     * Raises the principal's session version to the current time, and always above the previous
+     * value (compare-and-set), so tokens issued under an older version stop working. Returns the
+     * new version.
+     */
+    public long bumpSessionVersion(String principalKey) {
+        for (int attempt = 0; attempt < 20; attempt++) {
+            long current = sessionVersion(principalKey);
+            long next = Math.max(System.currentTimeMillis(), current + 1);
+            boolean applied = current == 0L
+                    ? session.execute(insertSessionVersion.bind(principalKey, next)).wasApplied()
+                    : session.execute(casSessionVersion.bind(next, principalKey, current)).wasApplied();
+            if (applied) {
+                return next;
+            }
+        }
+        throw new IllegalStateException("Could not bump the session version of " + principalKey);
     }
 
     public static String normalizeUsername(String raw) {

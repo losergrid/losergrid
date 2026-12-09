@@ -104,6 +104,12 @@ public final class JwtService {
     /** Signs an access token with the given claims, valid for {@code ttl}. */
     public Issued issue(Principal.Type type, String subject, String username, String org, UUID appId,
                         boolean sysadmin, Duration ttl) {
+        return issue(type, subject, username, org, appId, sysadmin, ttl, 0L);
+    }
+
+    /** As above, with the principal's session version in the {@code sv} claim (omitted when 0). */
+    public Issued issue(Principal.Type type, String subject, String username, String org, UUID appId,
+                        boolean sysadmin, Duration ttl, long sessionVersion) {
         Instant now = Instant.now();
         Instant exp = now.plus(ttl);
         String jti = UUID.randomUUID().toString();
@@ -125,6 +131,9 @@ public final class JwtService {
         }
         if (sysadmin) {
             claims.setClaim("sysadmin", true);
+        }
+        if (sessionVersion > 0) {
+            claims.setClaim("sv", sessionVersion);
         }
 
         JsonWebSignature jws = new JsonWebSignature();
@@ -168,6 +177,8 @@ public final class JwtService {
             };
             String app = claims.getStringClaimValue("app");
             Object sysadmin = claims.getClaimValue("sysadmin");
+            Object sv = claims.getClaimValue("sv");
+            long sessionVersion = sv instanceof Number n ? n.longValue() : 0L;
             return new Principal(
                     type,
                     claims.getSubject(),
@@ -176,7 +187,8 @@ public final class JwtService {
                     app == null ? null : UUID.fromString(app),
                     Boolean.TRUE.equals(sysadmin),
                     claims.getJwtId(),
-                    Instant.ofEpochSecond(claims.getExpirationTime().getValue()));
+                    Instant.ofEpochSecond(claims.getExpirationTime().getValue()),
+                    sessionVersion);
         } catch (MalformedClaimException | IllegalArgumentException e) {
             throw new UnauthorizedException("invalid_token", "Access token has malformed claims");
         }

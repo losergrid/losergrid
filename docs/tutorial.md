@@ -648,7 +648,6 @@ Losergrid follows Usergrid's REST API, with these known differences:
   `auth_bad_access_token`), and a duplicate name gives `409 entity_unique_property_exists`
   (Usergrid: `400 duplicate_unique_property_exists`).
 - `POST /events` updates counters but does not store an `event` entity.
-- `PUT /users/{user}/revoketokens` (log out everywhere) is not implemented yet.
 - Push notifications are not part of Losergrid.
 
 Next:
