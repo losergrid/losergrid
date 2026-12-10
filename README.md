@@ -41,7 +41,7 @@ losergrid/
 
 ## Quickstart
 
-Prerequisite: Docker. Nothing else (the image build brings its own JDK 25 and Node 24).
+Prerequisite: Docker with at least 6–8 GB RAM allocated (10+ GB if running `./mvnw verify` or the observability stack alongside compose). Nothing else (the image build brings its own JDK 25 and Node 24).
 
 ```sh
 docker compose up --build        # Cassandra, SolrCloud, NATS, RustFS and the API (first build takes a few minutes)
@@ -76,6 +76,7 @@ Configuration (environment variables read by `docker-compose.yml`):
 entities, `ql`, connections, roles, assets, activities, counters and the Usergrid Node.js SDK.
 
 `docker compose down` stops the stack and keeps the data; `docker compose down -v` wipes it.
+Check `/q/health/ready` (not `/status`) to verify that Cassandra, Solr, and NATS are ready.
 The compose file uses fixed development credentials for RustFS: do not expose it as is.
 
 ## Developer flow
