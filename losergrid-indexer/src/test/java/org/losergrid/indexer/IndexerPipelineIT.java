@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -144,6 +145,29 @@ class IndexerPipelineIT {
         if (session != null) {
             session.close();
         }
+    }
+
+    @Test
+    void versionGuardHandlesLargeBatches() throws Exception {
+        // The encoded version lookup for 200 composite IDs exceeds Solr's request-line limit.
+        UUID appId = UUID.randomUUID();
+        List<SolrInputDocument> batch = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            SolrInputDocument doc = new SolrInputDocument();
+            doc.setField("id", SolrDocumentIds.of(appId, UUID.randomUUID()));
+            doc.setField("version_l", 1L);
+            batch.add(doc);
+        }
+
+        SolrInputDocument newer = new SolrInputDocument();
+        newer.setField("id", batch.getLast().getFieldValue("id"));
+        newer.setField("version_l", 2L);
+        solrClient.add(SOLR_COLLECTION, newer);
+        solrClient.commit(SOLR_COLLECTION);
+
+        var result = indexer.upsertDocumentsWithVersionGuard(batch, true);
+        assertThat(result.upserted()).isEqualTo(199);
+        assertThat(result.skippedStale()).isEqualTo(1);
     }
 
     @Test
