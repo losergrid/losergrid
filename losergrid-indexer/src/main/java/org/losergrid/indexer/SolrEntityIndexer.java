@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import org.apache.solr.client.solrj.SolrClient;
 import org.apache.solr.client.solrj.SolrQuery;
+import org.apache.solr.client.solrj.SolrRequest;
 import org.apache.solr.client.solrj.SolrServerException;
 import org.apache.solr.client.solrj.response.QueryResponse;
 import org.apache.solr.client.solrj.util.ClientUtils;
@@ -218,7 +219,7 @@ public final class SolrEntityIndexer {
                 .setRows(docs.size());
 
         try {
-            QueryResponse resp = solr.query(collection, query);
+            QueryResponse resp = solr.query(collection, query, SolrRequest.METHOD.POST);
             Map<String, Long> versions = new HashMap<>(resp.getResults().size());
             for (SolrDocument doc : resp.getResults()) {
                 Object id = doc.getFieldValue("id");
