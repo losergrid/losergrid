@@ -18,6 +18,7 @@ import jakarta.ws.rs.core.MediaType;
 import java.util.List;
 import java.util.UUID;
 import org.losergrid.api.auth.Access;
+import org.losergrid.api.auth.ApplicationResolver;
 import org.losergrid.api.auth.AuthService;
 import org.losergrid.api.auth.Principal;
 import org.losergrid.api.auth.RbacService;
@@ -49,16 +50,19 @@ public class ManagementResource {
     private final AuthService auth;
     private final RbacService rbac;
     private final RequestAuth requestAuth;
+    private final ApplicationResolver apps;
 
     @Inject
     public ManagementResource(CqlStorage storage, IndexingPipeline indexing, ObjectMapper mapper,
-                              AuthService auth, RbacService rbac, RequestAuth requestAuth) {
+                              AuthService auth, RbacService rbac, RequestAuth requestAuth,
+                              ApplicationResolver apps) {
         this.storage = storage;
         this.indexing = indexing;
         this.mapper = mapper;
         this.auth = auth;
         this.rbac = rbac;
         this.requestAuth = requestAuth;
+        this.apps = apps;
     }
 
     /**
@@ -235,9 +239,7 @@ public class ManagementResource {
     @Access(Access.Level.ORG_ADMIN)
     public ObjectNode getApp(@PathParam("org") String orgName, @PathParam("app") String appName) {
         long started = System.currentTimeMillis();
-        Application app = storage.tenants().findApplication(orgName, appName)
-                .orElseThrow(() -> new NotFoundException("application_not_found",
-                        "Application '" + orgName + "/" + appName + "' not found"));
+        Application app = apps.require(orgName, appName);
         ObjectNode data = mapper.createObjectNode();
         data.set("application", appJson(app));
         return envelope("get", started, data);
@@ -255,9 +257,7 @@ public class ManagementResource {
             throw new BadRequestException("invalid_app_id", "Invalid application UUID: " + rawAppId);
         }
 
-        storage.tenants().findApplicationById(appId)
-                .orElseThrow(() -> new NotFoundException("application_not_found",
-                        "Application '" + appId + "' not found"));
+        apps.requireById(appId);
 
         SolrEntityIndexer.ReindexResult result = indexing.reindexApp(appId);
         ObjectNode reindexNode = mapper.createObjectNode();
@@ -433,9 +433,7 @@ public class ManagementResource {
     }
 
     private Application requireApp(String orgName, String appName) {
-        return storage.tenants().findApplication(orgName, appName)
-                .orElseThrow(() -> new NotFoundException("application_not_found",
-                        "Application '" + orgName + "/" + appName + "' not found"));
+        return apps.require(orgName, appName);
     }
 
     private ObjectNode orgJson(Organization org) {
