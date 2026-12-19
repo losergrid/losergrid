@@ -12,9 +12,9 @@ import jakarta.ws.rs.core.MediaType;
 import java.util.List;
 import java.util.Locale;
 import org.losergrid.api.auth.Access;
+import org.losergrid.api.auth.ApplicationResolver;
 import org.losergrid.api.config.CqlStorage;
 import org.losergrid.core.api.UsergridResponse;
-import org.losergrid.core.exception.NotFoundException;
 import org.losergrid.core.model.Application;
 import org.losergrid.core.model.CollectionNames;
 import org.losergrid.storage.cql.EntityRepository;
@@ -34,19 +34,19 @@ public class ApplicationResource {
 
     private final CqlStorage storage;
     private final ObjectMapper mapper;
+    private final ApplicationResolver apps;
 
     @Inject
-    public ApplicationResource(CqlStorage storage, ObjectMapper mapper) {
+    public ApplicationResource(CqlStorage storage, ObjectMapper mapper, ApplicationResolver apps) {
         this.storage = storage;
         this.mapper = mapper;
+        this.apps = apps;
     }
 
     @GET
     public UsergridResponse get(@PathParam("org") String orgName, @PathParam("app") String appName) {
         long started = System.currentTimeMillis();
-        Application app = storage.tenants().findApplication(orgName, appName)
-                .orElseThrow(() -> new NotFoundException("application_not_found",
-                        "Application '" + orgName + "/" + appName + "' not found"));
+        Application app = apps.require(orgName, appName);
 
         ObjectNode collections = mapper.createObjectNode();
         List<String> names = storage.entities().listCollections(app.id()).stream().sorted().toList();

@@ -17,7 +17,6 @@ import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.MultivaluedMap;
 import org.losergrid.api.config.CqlStorage;
-import org.losergrid.core.exception.NotFoundException;
 import org.losergrid.core.model.Application;
 import org.losergrid.core.model.Entity;
 
@@ -32,13 +31,16 @@ public class AppTokenResource {
     private final AuthRateLimiter limiter;
     private final CqlStorage storage;
     private final ObjectMapper mapper;
+    private final ApplicationResolver apps;
 
     @Inject
-    public AppTokenResource(AuthService auth, AuthRateLimiter limiter, CqlStorage storage, ObjectMapper mapper) {
+    public AppTokenResource(AuthService auth, AuthRateLimiter limiter, CqlStorage storage,
+                            ObjectMapper mapper, ApplicationResolver apps) {
         this.auth = auth;
         this.limiter = limiter;
         this.storage = storage;
         this.mapper = mapper;
+        this.apps = apps;
     }
 
     @POST
@@ -104,9 +106,7 @@ public class AppTokenResource {
     }
 
     private Application resolveApp(String org, String app) {
-        return storage.tenants().findApplication(org, app)
-                .orElseThrow(() -> new NotFoundException("application_not_found",
-                        "Application '" + org + "/" + app + "' not found"));
+        return apps.require(org, app);
     }
 
     private ObjectNode ok() {

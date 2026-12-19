@@ -15,10 +15,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.losergrid.api.auth.Access;
+import org.losergrid.api.auth.ApplicationResolver;
 import org.losergrid.api.config.CqlStorage;
 import org.losergrid.core.api.UsergridResponse;
 import org.losergrid.core.exception.BadRequestException;
-import org.losergrid.core.exception.NotFoundException;
 import org.losergrid.core.model.Application;
 
 /**
@@ -36,10 +36,12 @@ import org.losergrid.core.model.Application;
 public class EventResource {
 
     private final CqlStorage storage;
+    private final ApplicationResolver apps;
 
     @Inject
-    public EventResource(CqlStorage storage) {
+    public EventResource(CqlStorage storage, ApplicationResolver apps) {
         this.storage = storage;
+        this.apps = apps;
     }
 
     @POST
@@ -48,9 +50,7 @@ public class EventResource {
             @PathParam("app") String appName,
             JsonNode body) {
         long started = System.currentTimeMillis();
-        Application app = storage.tenants().findApplication(orgName, appName)
-                .orElseThrow(() -> new NotFoundException("application_not_found",
-                        "Application '" + orgName + "/" + appName + "' not found"));
+        Application app = apps.require(orgName, appName);
 
         if (!(body instanceof ObjectNode event)) {
             throw new BadRequestException("invalid_request", "Request body must be a JSON object");

@@ -29,6 +29,10 @@ public interface AuthConfig {
     @WithDefault("PT5S")
     Duration permissionCacheTtl();
 
+    /** How long application lookups are cached on each API node. Zero disables the cache. */
+    @WithDefault("PT5M")
+    Duration appCacheTtl();
+
     /** Throttling of the public token endpoints. */
     RateLimit rateLimit();
 

@@ -40,15 +40,17 @@ public class AuthFilter {
     private final RbacService rbac;
     private final RequestAuth requestAuth;
     private final CqlStorage storage;
+    private final ApplicationResolver apps;
 
     @Inject
     public AuthFilter(AuthConfig config, AuthService auth, RbacService rbac, RequestAuth requestAuth,
-                      CqlStorage storage) {
+                      CqlStorage storage, ApplicationResolver apps) {
         this.config = config;
         this.auth = auth;
         this.rbac = rbac;
         this.requestAuth = requestAuth;
         this.storage = storage;
+        this.apps = apps;
     }
 
     @ServerRequestFilter
@@ -97,9 +99,7 @@ public class AuthFilter {
         }
         String orgName = segments.get(0).getPath();
         String appName = segments.get(1).getPath();
-        Application app = storage.tenants().findApplication(orgName, appName)
-                .orElseThrow(() -> new NotFoundException("application_not_found",
-                        "Application '" + orgName + "/" + appName + "' not found"));
+        Application app = apps.require(orgName, appName);
         rbac.ensureBuiltInRoles(app);
 
         // Admins of the org, its clients and the app's own clients have full access.
@@ -201,7 +201,7 @@ public class AuthFilter {
         String appId = params.getFirst("id");
         if (appId != null) {
             try {
-                return storage.tenants().findApplicationById(UUID.fromString(appId))
+                return apps.findById(UUID.fromString(appId))
                         .map(Application::orgName)
                         .orElse(null);
             } catch (IllegalArgumentException e) {

@@ -82,11 +82,21 @@ async function instant(q, at) {
     return Number.isFinite(x) ? x : null
 }
 
-async function serverStats(run) {
-    // Evaluate inside the measure window only, so neighbouring runs are not counted. Prometheus
-    // scrapes every 15 s, so skip the first scrape interval and end at the measure end.
+function measureWindow(run) {
+    const start = Date.parse(run.meta.measureStart) / 1000
     const end = Date.parse(run.meta.measureEnd) / 1000
-    const w = `${Math.max(30, Math.round(run.secs) - 15)}s`
+    const secs =
+        Number.isFinite(start) && Number.isFinite(end) && end > start
+            ? Math.max(1, Math.round(end - start))
+            : Math.max(1, Math.round(run.secs))
+    return { end, secs, range: `${secs}s` }
+}
+
+async function serverStats(run) {
+    // Evaluate over the full measure window [measureStart, measureEnd]. PromQL's range selector
+    // [w] at time=end only reads samples in (end - w, end], so warm-up and neighbouring runs are
+    // excluded without truncating the window.
+    const { end, secs: windowSecs, range: w } = measureWindow(run)
     const inc = (m) => `sum(increase(${m}[${w}]))`
     const q99 = (m, q = 0.99) => `histogram_quantile(${q}, sum by (le) (increase(${m}_bucket[${w}])))`
     const http = await instant(inc(APP_HTTP), end)
@@ -94,7 +104,9 @@ async function serverStats(run) {
         const n = await instant(inc(m), end)
         return http && n != null ? n / http : null
     }
+    const raw5xx = await instant(inc('http_server_requests_seconds_count{status=~"5.."}'), end)
     return {
+        windowSecs,
         httpRequests: http,
         cqlPerReq: await per('losergrid_session_cql_requests_seconds_count'),
         solrPerReq: await per('losergrid_solr_query_seconds_count'),
@@ -105,10 +117,12 @@ async function serverStats(run) {
         natsP99: ms(await instant(q99('losergrid_nats_publish_seconds'), end)),
         lagP50: await instant(q99('losergrid_indexer_lag_ms', 0.5), end),
         lagP99: await instant(q99('losergrid_indexer_lag_ms'), end),
-        indexed: (await instant(inc('losergrid_indexer_documents_indexed_total'), end)) ?? 0,
-        indexFailures: (await instant(inc('losergrid_indexer_failures_total'), end)) ?? 0,
-        // No series means no 5xx responses were recorded.
-        http5xx: (await instant(inc('http_server_requests_seconds_count{status=~"5.."}'), end)) ?? 0,
+        // Leave missing samples as null instead of 0 so scrape gaps or absent series are not
+        // misreported as zero indexed documents or zero failures.
+        indexed: await instant(inc('losergrid_indexer_documents_indexed_total'), end),
+        indexFailures: await instant(inc('losergrid_indexer_failures_total'), end),
+        // 5xx series are created lazily on the first 5xx; absence means 0 only when HTTP samples exist.
+        http5xx: raw5xx != null ? raw5xx : http != null ? 0 : null,
     }
 }
 

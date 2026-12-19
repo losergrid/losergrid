@@ -34,6 +34,7 @@ import org.jboss.resteasy.reactive.multipart.FileUpload;
 import org.losergrid.api.activity.ActivityService;
 import org.losergrid.api.asset.AssetStore;
 import org.losergrid.api.auth.Access;
+import org.losergrid.api.auth.ApplicationResolver;
 import org.losergrid.api.auth.AuthService;
 import org.losergrid.api.auth.Principal;
 import org.losergrid.api.auth.RbacService;
@@ -77,6 +78,7 @@ public class EntityResource {
     private final AssetStore assets;
     private final ActivityService activities;
     private final RequestAuth requestAuth;
+    private final ApplicationResolver apps;
 
     @Inject
     public EntityResource(
@@ -88,7 +90,8 @@ public class EntityResource {
             RbacService rbacService,
             AssetStore assets,
             ActivityService activities,
-            RequestAuth requestAuth) {
+            RequestAuth requestAuth,
+            ApplicationResolver apps) {
         this.storage = storage;
         this.indexing = indexing;
         this.qlQueryService = qlQueryService;
@@ -98,6 +101,7 @@ public class EntityResource {
         this.assets = assets;
         this.activities = activities;
         this.requestAuth = requestAuth;
+        this.apps = apps;
     }
 
     // ---- Entity CRUD -------------------------------------------------------------------------
@@ -1276,9 +1280,7 @@ public class EntityResource {
     }
 
     private Application resolveApp(String orgName, String appName) {
-        return storage.tenants().findApplication(orgName, appName)
-                .orElseThrow(() -> new NotFoundException("application_not_found",
-                        "Application '" + orgName + "/" + appName + "' not found"));
+        return apps.require(orgName, appName);
     }
 
     private static List<ObjectNode> extractInputs(JsonNode body) {

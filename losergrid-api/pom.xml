@@ -80,6 +80,11 @@
       <artifactId>jose4j</artifactId>
     </dependency>
     <dependency>
+      <!-- Per-node bounded TTL caches; version managed by the Quarkus BOM -->
+      <groupId>com.github.ben-manes.caffeine</groupId>
+      <artifactId>caffeine</artifactId>
+    </dependency>
+    <dependency>
       <!-- S3 client for binary assets (RustFS locally). Uses the JDK URL connection client only. -->
       <groupId>software.amazon.awssdk</groupId>
       <artifactId>s3</artifactId>

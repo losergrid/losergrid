@@ -21,6 +21,12 @@ import org.losergrid.core.model.Organization;
 
 /**
  * Pure CQL repository for organizations and tenant applications.
+ *
+ * <p><b>Immutability invariant:</b> applications are immutable once created (there is no rename,
+ * update, or delete). {@code ApplicationResolver} in {@code losergrid-api} relies on this to cache
+ * application lookups per node for {@code losergrid.auth.app-cache-ttl} (default 5 minutes). If
+ * application deletion or renaming is ever added here, update that caching strategy so other nodes
+ * cannot route requests to a stale {@code app_id}.
  */
 public final class TenantRepository {
 

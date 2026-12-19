@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.regex.Pattern;
 import org.losergrid.api.auth.Access;
+import org.losergrid.api.auth.ApplicationResolver;
 import org.losergrid.api.config.CqlStorage;
 import org.losergrid.core.api.UsergridResponse;
 import org.losergrid.core.exception.BadRequestException;
@@ -47,11 +48,13 @@ public class CounterResource {
 
     private final CqlStorage storage;
     private final ObjectMapper mapper;
+    private final ApplicationResolver apps;
 
     @Inject
-    public CounterResource(CqlStorage storage, ObjectMapper mapper) {
+    public CounterResource(CqlStorage storage, ObjectMapper mapper, ApplicationResolver apps) {
         this.storage = storage;
         this.mapper = mapper;
+        this.apps = apps;
     }
 
     @GET
@@ -142,8 +145,6 @@ public class CounterResource {
     }
 
     private Application resolveApp(String orgName, String appName) {
-        return storage.tenants().findApplication(orgName, appName)
-                .orElseThrow(() -> new NotFoundException("application_not_found",
-                        "Application '" + orgName + "/" + appName + "' not found"));
+        return apps.require(orgName, appName);
     }
 }
