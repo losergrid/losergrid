@@ -1,14 +1,16 @@
 package org.losergrid.api.auth;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Ticker;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.ContextNotActiveException;
 import jakarta.inject.Inject;
 import java.time.Duration;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -19,13 +21,13 @@ import org.losergrid.core.model.Application;
 import org.losergrid.core.model.CollectionNames;
 
 /**
- * Resolves tenant {@link Application} metadata with a per-node TTL cache and per-request reuse
- * via {@link RequestAuth}.
+ * Resolves tenant {@link Application} metadata with a per-node bounded TTL cache and per-request
+ * reuse via {@link RequestAuth}.
  *
- * <p>Applications are immutable once created, so caching present lookups avoids hitting Cassandra
- * on every request (previously twice per app-data request: once in {@link AuthFilter} and again in
- * the resource method). Misses are never cached so newly created applications are visible
- * immediately on every node.
+ * <p>Applications are immutable once created (see {@link org.losergrid.storage.cql.TenantRepository}),
+ * so caching present lookups avoids hitting Cassandra on every request (previously twice per
+ * app-data request: once in {@link AuthFilter} and again in the resource method). Misses are never
+ * cached so newly created applications are visible immediately on every node.
  */
 @ApplicationScoped
 public class ApplicationResolver {
@@ -34,16 +36,9 @@ public class ApplicationResolver {
 
     private final BiFunction<String, String, Optional<Application>> findByName;
     private final Function<UUID, Optional<Application>> findById;
-    private final long ttlNanos;
-    private final int maxEntries;
-    private final LongSupplier nanoTime;
+    private final Cache<String, Application> byNameCache;
+    private final Cache<UUID, Application> byIdCache;
     private final RequestAuth requestAuth;
-
-    private final Map<String, CachedApp> byNameCache = new ConcurrentHashMap<>();
-    private final Map<UUID, CachedApp> byIdCache = new ConcurrentHashMap<>();
-
-    private record CachedApp(Application app, long loadedAtNanos) {
-    }
 
     @Inject
     public ApplicationResolver(CqlStorage storage, AuthConfig config, RequestAuth requestAuth) {
@@ -53,6 +48,7 @@ public class ApplicationResolver {
                 config.appCacheTtl(),
                 DEFAULT_MAX_ENTRIES,
                 System::nanoTime,
+                null,
                 requestAuth);
     }
 
@@ -63,12 +59,44 @@ public class ApplicationResolver {
             int maxEntries,
             LongSupplier nanoTime,
             RequestAuth requestAuth) {
+        this(findByName, findById, ttl, maxEntries, nanoTime, Runnable::run, requestAuth);
+    }
+
+    private ApplicationResolver(
+            BiFunction<String, String, Optional<Application>> findByName,
+            Function<UUID, Optional<Application>> findById,
+            Duration ttl,
+            int maxEntries,
+            LongSupplier nanoTime,
+            Executor cacheExecutor,
+            RequestAuth requestAuth) {
         this.findByName = Objects.requireNonNull(findByName, "findByName");
         this.findById = Objects.requireNonNull(findById, "findById");
-        this.ttlNanos = ttl == null ? 0L : Math.max(0L, ttl.toNanos());
-        this.maxEntries = Math.max(1, maxEntries);
-        this.nanoTime = Objects.requireNonNull(nanoTime, "nanoTime");
+        Objects.requireNonNull(nanoTime, "nanoTime");
         this.requestAuth = requestAuth;
+
+        long ttlNanos = ttl == null ? 0L : Math.max(0L, ttl.toNanos());
+        if (ttlNanos > 0) {
+            Ticker ticker = nanoTime::getAsLong;
+            int limit = Math.max(1, maxEntries);
+            this.byNameCache = buildCache(limit, ttl, ticker, cacheExecutor);
+            this.byIdCache = buildCache(limit, ttl, ticker, cacheExecutor);
+        } else {
+            this.byNameCache = null;
+            this.byIdCache = null;
+        }
+    }
+
+    private static <K> Cache<K, Application> buildCache(
+            int maxEntries, Duration ttl, Ticker ticker, Executor executor) {
+        Caffeine<Object, Object> builder = Caffeine.newBuilder()
+                .maximumSize(maxEntries)
+                .expireAfterWrite(ttl)
+                .ticker(ticker);
+        if (executor != null) {
+            builder.executor(executor);
+        }
+        return builder.build();
     }
 
     /**
@@ -98,24 +126,18 @@ public class ApplicationResolver {
         String appName = CollectionNames.normalizeTenantSlug(rawAppName, "application");
         String key = cacheKey(orgName, appName);
 
-        long now = nanoTime.getAsLong();
-        if (ttlNanos > 0) {
-            CachedApp cached = byNameCache.get(key);
+        if (byNameCache != null) {
+            Application cached = byNameCache.getIfPresent(key);
             if (cached != null) {
-                if (now - cached.loadedAtNanos() < ttlNanos) {
-                    setCurrentRequestApp(cached.app());
-                    return Optional.of(cached.app());
-                }
-                byNameCache.remove(key, cached);
+                setCurrentRequestApp(cached);
+                return Optional.of(cached);
             }
         }
 
         Optional<Application> loaded = findByName.apply(orgName, appName);
         if (loaded.isPresent()) {
             Application app = loaded.get();
-            if (ttlNanos > 0) {
-                put(app, now);
-            }
+            cache(app);
             setCurrentRequestApp(app);
         }
         return loaded;
@@ -124,21 +146,15 @@ public class ApplicationResolver {
     /** Looks up an application by UUID, using the per-node cache. */
     public Optional<Application> findById(UUID appId) {
         Objects.requireNonNull(appId, "appId");
-        long now = nanoTime.getAsLong();
-        if (ttlNanos > 0) {
-            CachedApp cached = byIdCache.get(appId);
+        if (byIdCache != null) {
+            Application cached = byIdCache.getIfPresent(appId);
             if (cached != null) {
-                if (now - cached.loadedAtNanos() < ttlNanos) {
-                    return Optional.of(cached.app());
-                }
-                byIdCache.remove(appId, cached);
+                return Optional.of(cached);
             }
         }
 
         Optional<Application> loaded = findById.apply(appId);
-        if (loaded.isPresent() && ttlNanos > 0) {
-            put(loaded.get(), now);
-        }
+        loaded.ifPresent(this::cache);
         return loaded;
     }
 
@@ -149,37 +165,11 @@ public class ApplicationResolver {
                         "Application '" + appId + "' not found"));
     }
 
-    /** Removes one application from the per-node caches. */
-    public void invalidate(Application app) {
-        if (app == null) {
-            return;
+    private void cache(Application app) {
+        if (byNameCache != null) {
+            byNameCache.put(cacheKey(app.orgName(), app.name()), app);
+            byIdCache.put(app.id(), app);
         }
-        byNameCache.remove(cacheKey(app.orgName(), app.name()));
-        byIdCache.remove(app.id());
-    }
-
-    /** Clears all entries from the per-node caches. */
-    public void clear() {
-        byNameCache.clear();
-        byIdCache.clear();
-    }
-
-    private void put(Application app, long now) {
-        if (byNameCache.size() >= maxEntries) {
-            evictExpired(now);
-            if (byNameCache.size() >= maxEntries) {
-                byNameCache.clear();
-                byIdCache.clear();
-            }
-        }
-        CachedApp entry = new CachedApp(app, now);
-        byNameCache.put(cacheKey(app.orgName(), app.name()), entry);
-        byIdCache.put(app.id(), entry);
-    }
-
-    private void evictExpired(long now) {
-        byNameCache.entrySet().removeIf(e -> now - e.getValue().loadedAtNanos() >= ttlNanos);
-        byIdCache.entrySet().removeIf(e -> now - e.getValue().loadedAtNanos() >= ttlNanos);
     }
 
     private Application currentRequestApp() {

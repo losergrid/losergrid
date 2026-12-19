@@ -102,11 +102,14 @@ class ApplicationResolverTest {
     }
 
     @Test
-    void cachesByIdAndSupportsInvalidationAndMaxEntriesBound() {
+    void cachesByIdAndBoundsEntriesWithoutClearingLiveCache() {
         Application first = new Application(UUID.randomUUID(), "acme", "one", Instant.now());
         Application second = new Application(UUID.randomUUID(), "acme", "two", Instant.now());
-        Map<String, Application> byName = Map.of("acme/one", first, "acme/two", second);
-        Map<UUID, Application> byId = Map.of(first.id(), first, second.id(), second);
+        Application third = new Application(UUID.randomUUID(), "acme", "three", Instant.now());
+        Map<String, Application> byName = Map.of(
+                "acme/one", first, "acme/two", second, "acme/three", third);
+        Map<UUID, Application> byId = Map.of(
+                first.id(), first, second.id(), second, third.id(), third);
         AtomicInteger nameCalls = new AtomicInteger();
         AtomicInteger idCalls = new AtomicInteger();
 
@@ -120,7 +123,7 @@ class ApplicationResolverTest {
                     return Optional.ofNullable(byId.get(id));
                 },
                 Duration.ofMinutes(5),
-                1,
+                2,
                 System::nanoTime,
                 null);
 
@@ -130,14 +133,16 @@ class ApplicationResolverTest {
         assertThat(nameCalls.get()).isEqualTo(1);
         assertThat(idCalls.get()).isEqualTo(0);
 
-        // Invalidate forces reload.
-        resolver.invalidate(first);
-        assertThat(resolver.requireById(first.id())).isEqualTo(first);
-        assertThat(idCalls.get()).isEqualTo(1);
-
-        // Max entries = 1: inserting second evicts first.
+        // Load second (now at capacity 2) and keep it hot, then load third to trigger eviction.
         assertThat(resolver.require("acme", "two")).isEqualTo(second);
-        assertThat(resolver.require("acme", "one")).isEqualTo(first);
+        assertThat(resolver.require("acme", "two")).isEqualTo(second);
+        assertThat(resolver.require("acme", "three")).isEqualTo(third);
         assertThat(nameCalls.get()).isEqualTo(3);
+
+        // Cache was bounded rather than cleared: at least one of the earlier entries stays cached.
+        int callsBefore = nameCalls.get();
+        resolver.require("acme", "two");
+        resolver.require("acme", "three");
+        assertThat(nameCalls.get() - callsBefore).isLessThan(2);
     }
 }
