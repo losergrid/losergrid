@@ -56,7 +56,7 @@ class Phase6MetricsIT {
                 .contains("losergrid_indexer_lag_ms_bucket")
                 .contains("losergrid_indexer_documents_indexed_total")
                 .contains("losergrid_indexer_failures_total")
-                .contains("losergrid_solr_query_seconds_count{outcome=\"success\"")
+                .contains("losergrid_search_query_seconds_count{backend=\"solr\",outcome=\"success\"")
                 .contains("losergrid_nats_publish_seconds_count{outcome=\"success\"")
                 .contains("losergrid_session_cql_requests_seconds_bucket");
         assertThat(metrics).doesNotContain("metricsorg").doesNotContain("restaurants\"");

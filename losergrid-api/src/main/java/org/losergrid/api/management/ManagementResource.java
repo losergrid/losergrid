@@ -32,7 +32,7 @@ import org.losergrid.core.exception.NotFoundException;
 import org.losergrid.core.model.Application;
 import org.losergrid.core.model.CollectionNames;
 import org.losergrid.core.model.Organization;
-import org.losergrid.indexer.SolrEntityIndexer;
+import org.losergrid.search.ReindexResult;
 import org.losergrid.storage.cql.AuthRepository.AdminUser;
 import org.losergrid.storage.cql.AuthRepository.OwnerType;
 
@@ -259,7 +259,7 @@ public class ManagementResource {
 
         apps.requireById(appId);
 
-        SolrEntityIndexer.ReindexResult result = indexing.reindexApp(appId);
+        ReindexResult result = indexing.reindexApp(appId);
         ObjectNode reindexNode = mapper.createObjectNode();
         reindexNode.put("appId", result.appId().toString());
         reindexNode.put("collections", result.collections());

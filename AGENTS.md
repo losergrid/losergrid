@@ -15,7 +15,7 @@ Read [README.md](README.md) and the [architecture and internals guide](https://l
 
 - Cassandra is the only source of truth. Solr is derived and must be rebuildable from Cassandra.
 - Use pure CQL through the Apache Cassandra Java Driver 4.x. Don't add Thrift, a custom MVCC layer, or property shredding.
-- Solr field suffixes are defined in two places: `SolrFieldType` (losergrid-core) and `solr/configset/losergrid/conf/managed-schema.xml`. Keep them in sync.
+- Dynamic search field suffixes are defined in `IndexFieldType` (losergrid-core) and must stay in sync with `solr/configset/losergrid/conf/managed-schema.xml` (and any other search backend templates).
 - Every CQL schema change goes in a new `losergrid-storage-cql/src/main/resources/cql/V00N__*.cql` file. Never edit a script that has already shipped.
 - Keep the Usergrid REST response envelope and semantics compatible. Use the TCK to prove it.
 - Version numbers live in the parent `pom.xml`. Before adding a dependency, check whether the Quarkus BOM already manages it.

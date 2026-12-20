@@ -12,7 +12,7 @@
 
   <artifactId>losergrid-ql</artifactId>
   <name>Losergrid :: QL</name>
-  <description>ANTLR 4 grammar for Usergrid's ql dialect and the ql to SolrJ compiler</description>
+  <description>ANTLR 4 grammar and engine-neutral AST for Usergrid's ql dialect</description>
 
   <dependencies>
     <dependency>
@@ -22,10 +22,6 @@
     <dependency>
       <groupId>org.antlr</groupId>
       <artifactId>antlr4-runtime</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>org.apache.solr</groupId>
-      <artifactId>solr-solrj</artifactId>
     </dependency>
 
     <dependency>

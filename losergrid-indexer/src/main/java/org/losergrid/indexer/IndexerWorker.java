@@ -24,10 +24,11 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import org.losergrid.core.event.EntityEvent;
+import org.losergrid.search.IndexBatchResult;
 
 /**
  * Virtual-thread NATS JetStream pull-consumer worker that batches entity/edge events
- * into {@link SolrEntityIndexer} and routes poison or exhausted messages to the DLQ stream.
+ * into {@link EntityIndexingService} and routes poison or exhausted messages to the DLQ stream.
  */
 public final class IndexerWorker implements AutoCloseable {
 
@@ -38,7 +39,7 @@ public final class IndexerWorker implements AutoCloseable {
     private final Connection nats;
     private final JetStream jetStream;
     private final JetStreamSubscription subscription;
-    private final SolrEntityIndexer indexer;
+    private final EntityIndexingService indexer;
     private final ObjectMapper mapper;
     private final int batchSize;
     private final int maxDeliver;
@@ -50,17 +51,17 @@ public final class IndexerWorker implements AutoCloseable {
     private final AtomicLong errorCount = new AtomicLong();
     private Thread workerThread;
 
-    public IndexerWorker(Connection nats, SolrEntityIndexer indexer, ObjectMapper mapper) {
+    public IndexerWorker(Connection nats, EntityIndexingService indexer, ObjectMapper mapper) {
         this(nats, indexer, mapper, DEFAULT_BATCH_SIZE, DEFAULT_MAX_DELIVER);
     }
 
-    public IndexerWorker(Connection nats, SolrEntityIndexer indexer, ObjectMapper mapper, Telemetry telemetry) {
+    public IndexerWorker(Connection nats, EntityIndexingService indexer, ObjectMapper mapper, Telemetry telemetry) {
         this(nats, indexer, mapper, DEFAULT_BATCH_SIZE, DEFAULT_MAX_DELIVER, telemetry);
     }
 
     public IndexerWorker(
             Connection nats,
-            SolrEntityIndexer indexer,
+            EntityIndexingService indexer,
             ObjectMapper mapper,
             int batchSize,
             int maxDeliver) {
@@ -69,7 +70,7 @@ public final class IndexerWorker implements AutoCloseable {
 
     public IndexerWorker(
             Connection nats,
-            SolrEntityIndexer indexer,
+            EntityIndexingService indexer,
             ObjectMapper mapper,
             int batchSize,
             int maxDeliver,
@@ -204,7 +205,7 @@ public final class IndexerWorker implements AutoCloseable {
             }
             Span span = spanBuilder.startSpan();
             try (Scope ignored = span.makeCurrent()) {
-                SolrEntityIndexer.IndexBatchResult result = indexer.indexEvents(validEvents, false);
+                IndexBatchResult result = indexer.indexEvents(validEvents, false);
                 for (Message msg : validMessages) {
                     msg.ack();
                 }

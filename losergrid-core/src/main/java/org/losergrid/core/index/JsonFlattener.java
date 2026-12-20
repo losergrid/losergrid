@@ -20,7 +20,7 @@ import org.losergrid.core.model.Entity;
 
 /**
  * Deterministic recursive flattener that maps arbitrary entity JSON properties
- * onto typed Solr dynamic fields ({@code p.<path>_<suffix>}).
+ * onto typed dynamic search fields ({@code p.<path>_<suffix>}).
  */
 public final class JsonFlattener {
 
@@ -118,19 +118,19 @@ public final class JsonFlattener {
     private void flattenScalar(String path, JsonNode node, boolean multiValued, Map<String, Object> out) {
         if (node.isTextual()) {
             String text = node.asText();
-            emit(out, SolrFieldType.STRING.fieldName(path, multiValued),
+            emit(out, IndexFieldType.STRING.fieldName(path, multiValued),
                     text.toLowerCase(Locale.ROOT), multiValued);
-            emit(out, SolrFieldType.TEXT.fieldName(path, multiValued), text, multiValued);
+            emit(out, IndexFieldType.TEXT.fieldName(path, multiValued), text, multiValued);
             if (!multiValued) {
                 parseIsoDate(text).ifPresent(instant ->
-                        emit(out, SolrFieldType.DATE.fieldName(path, false), Date.from(instant), false));
+                        emit(out, IndexFieldType.DATE.fieldName(path, false), Date.from(instant), false));
             }
         } else if (node.isIntegralNumber()) {
-            emit(out, SolrFieldType.LONG.fieldName(path, multiValued), node.longValue(), multiValued);
+            emit(out, IndexFieldType.LONG.fieldName(path, multiValued), node.longValue(), multiValued);
         } else if (node.isFloatingPointNumber()) {
-            emit(out, SolrFieldType.DOUBLE.fieldName(path, multiValued), node.doubleValue(), multiValued);
+            emit(out, IndexFieldType.DOUBLE.fieldName(path, multiValued), node.doubleValue(), multiValued);
         } else if (node.isBoolean()) {
-            emit(out, SolrFieldType.BOOLEAN.fieldName(path, multiValued), node.booleanValue(), multiValued);
+            emit(out, IndexFieldType.BOOLEAN.fieldName(path, multiValued), node.booleanValue(), multiValued);
         }
     }
 
@@ -143,7 +143,7 @@ public final class JsonFlattener {
             if (Double.isFinite(lat) && Double.isFinite(lon)
                     && lat >= -90.0 && lat <= 90.0
                     && lon >= -180.0 && lon <= 180.0) {
-                emit(out, SolrFieldType.GEO_POINT.fieldName(path, false), lat + "," + lon, false);
+                emit(out, IndexFieldType.GEO_POINT.fieldName(path, false), lat + "," + lon, false);
             }
         }
     }

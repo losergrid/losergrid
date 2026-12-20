@@ -9,10 +9,8 @@ import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
-import org.apache.solr.client.solrj.SolrClient;
-import org.apache.solr.client.solrj.impl.HttpJdkSolrClient;
 import org.jboss.logging.Logger;
 import org.losergrid.core.event.ActivityEvent;
 import org.losergrid.core.event.EntityEvent;
@@ -20,14 +18,17 @@ import org.losergrid.core.exception.BadRequestException;
 import org.losergrid.core.index.JsonFlattener;
 import org.losergrid.core.model.Entity;
 import org.losergrid.indexer.ActivityFanoutWorker;
+import org.losergrid.indexer.EntityIndexingService;
 import org.losergrid.indexer.IndexerWorker;
 import org.losergrid.indexer.NatsEventPublisher;
 import org.losergrid.indexer.NatsStreams;
-import org.losergrid.indexer.SolrEntityIndexer;
 import org.losergrid.indexer.Telemetry;
+import org.losergrid.search.ReindexResult;
+import org.losergrid.search.SearchBackend;
+import org.losergrid.search.solr.SolrSearchBackend;
 
 /**
- * Coordinates NATS JetStream publishing, the async Solr indexer worker, and full app re-indexing.
+ * Coordinates NATS JetStream publishing, the async search indexer worker, and full app re-indexing.
  */
 @Startup
 @ApplicationScoped
@@ -36,13 +37,14 @@ public class IndexingPipeline {
     private static final Logger LOG = Logger.getLogger(IndexingPipeline.class);
 
     private final CqlStorage storage;
+    private final SearchConfig searchConfig;
     private final SolrConfig solrConfig;
     private final NatsConfig natsConfig;
     private final ObjectMapper objectMapper;
     private final Telemetry telemetry;
 
-    private SolrClient solrClient;
-    private SolrEntityIndexer solrIndexer;
+    private SearchBackend searchBackend;
+    private EntityIndexingService indexingService;
     private Connection natsConnection;
     private NatsEventPublisher natsPublisher;
     private IndexerWorker indexerWorker;
@@ -51,12 +53,14 @@ public class IndexingPipeline {
     @Inject
     public IndexingPipeline(
             CqlStorage storage,
+            SearchConfig searchConfig,
             SolrConfig solrConfig,
             NatsConfig natsConfig,
             ObjectMapper objectMapper,
             Telemetry telemetry) {
         this.telemetry = telemetry;
         this.storage = storage;
+        this.searchConfig = searchConfig;
         this.solrConfig = solrConfig;
         this.natsConfig = natsConfig;
         this.objectMapper = objectMapper;
@@ -64,15 +68,11 @@ public class IndexingPipeline {
 
     @PostConstruct
     void init() {
-        if (solrConfig.enabled()) {
-            this.solrClient = new HttpJdkSolrClient.Builder(solrConfig.url())
-                    .withConnectionTimeout(10, TimeUnit.SECONDS)
-                    .withRequestTimeout(30, TimeUnit.SECONDS)
-                    .build();
+        if (isSearchConfiguredEnabled()) {
+            this.searchBackend = createSearchBackend();
             if (storage.isEnabled()) {
-                this.solrIndexer = new SolrEntityIndexer(
-                        solrClient,
-                        solrConfig.collection(),
+                this.indexingService = new EntityIndexingService(
+                        searchBackend.indexer(),
                         storage.entities(),
                         storage.graph(),
                         new JsonFlattener());
@@ -89,8 +89,8 @@ public class IndexingPipeline {
             }
         }
 
-        if (solrIndexer != null && natsConnection != null && natsConfig.indexerEnabled()) {
-            this.indexerWorker = new IndexerWorker(natsConnection, solrIndexer, objectMapper, telemetry);
+        if (indexingService != null && natsConnection != null && natsConfig.indexerEnabled()) {
+            this.indexerWorker = new IndexerWorker(natsConnection, indexingService, objectMapper, telemetry);
             this.indexerWorker.start();
         }
 
@@ -98,6 +98,32 @@ public class IndexingPipeline {
             this.activityWorker = new ActivityFanoutWorker(natsConnection, storage.activityFanout(), objectMapper, telemetry);
             this.activityWorker.start();
         }
+    }
+
+    private boolean isSearchConfiguredEnabled() {
+        if (!searchConfig.enabled()) {
+            return false;
+        }
+        String backend = normalizedBackend();
+        if (SolrSearchBackend.BACKEND_NAME.equals(backend)) {
+            return solrConfig.enabled();
+        }
+        return true;
+    }
+
+    private SearchBackend createSearchBackend() {
+        String backend = normalizedBackend();
+        return switch (backend) {
+            case SolrSearchBackend.BACKEND_NAME ->
+                    SolrSearchBackend.connect(solrConfig.url(), solrConfig.collection());
+            default -> throw new IllegalStateException("Unsupported losergrid.search.backend: " + backend);
+        };
+    }
+
+    private String normalizedBackend() {
+        return searchConfig.backend() == null
+                ? SolrSearchBackend.BACKEND_NAME
+                : searchConfig.backend().trim().toLowerCase(Locale.ROOT);
     }
 
     @PreDestroy
@@ -123,11 +149,11 @@ public class IndexingPipeline {
                 LOG.warn("Error closing NATS connection", e);
             }
         }
-        if (solrClient != null) {
+        if (searchBackend != null) {
             try {
-                solrClient.close();
+                searchBackend.close();
             } catch (Exception e) {
-                LOG.warn("Error closing Solr client", e);
+                LOG.warn("Error closing search backend", e);
             }
         }
     }
@@ -169,27 +195,23 @@ public class IndexingPipeline {
         }
     }
 
-    public SolrEntityIndexer.ReindexResult reindexApp(UUID appId) {
-        if (solrIndexer == null) {
-            throw new BadRequestException("solr_disabled", "Solr indexing is not enabled");
+    public ReindexResult reindexApp(UUID appId) {
+        if (indexingService == null) {
+            throw new BadRequestException("search_disabled", "Search indexing is not enabled");
         }
-        return solrIndexer.reindexApp(appId, 100);
+        return indexingService.reindexApp(appId, 100);
     }
 
-    public boolean isSolrEnabled() {
-        return solrConfig.enabled();
+    public boolean isSearchEnabled() {
+        return isSearchConfiguredEnabled();
+    }
+
+    public SearchBackend searchBackend() {
+        return searchBackend;
     }
 
     public boolean isNatsEnabled() {
         return natsConfig.enabled();
-    }
-
-    public SolrClient solrClient() {
-        return solrClient;
-    }
-
-    public String solrCollection() {
-        return solrConfig.collection();
     }
 
     public Connection natsConnection() {
@@ -200,8 +222,8 @@ public class IndexingPipeline {
         if (natsPublisher != null) {
             natsPublisher.publish(event);
         }
-        if (sync && solrIndexer != null) {
-            solrIndexer.indexEvents(List.of(event), true);
+        if (sync && indexingService != null) {
+            indexingService.indexEvents(List.of(event), true);
         }
     }
 }

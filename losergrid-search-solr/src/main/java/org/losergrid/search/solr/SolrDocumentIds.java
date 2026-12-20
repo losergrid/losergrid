@@ -1,6 +1,7 @@
-package org.losergrid.indexer;
+package org.losergrid.search.solr;
 
 import java.util.UUID;
+import org.losergrid.search.IndexDocumentId;
 
 /**
  * Solr document id conventions.
@@ -18,6 +19,10 @@ public final class SolrDocumentIds {
 
     public static String of(UUID appId, UUID entityId) {
         return appId.toString() + ROUTE_SEPARATOR + entityId;
+    }
+
+    public static String of(IndexDocumentId id) {
+        return of(id.appId(), id.entityId());
     }
 
     /** Routing prefix for queries scoped to one app ({@code _route_} parameter). */

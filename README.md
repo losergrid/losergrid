@@ -264,7 +264,7 @@ Access: these are ordinary app-data paths. The built-in `default` role (`get,pos
 | `losergrid_indexer_documents_indexed_total` | counter | Entities written to or removed from Solr by the indexer |
 | `losergrid_indexer_failures_total` | counter | Failed index batches and dead-lettered messages |
 | `losergrid_session_cql_requests_seconds_*` | histogram | Cassandra driver `cql-requests` (includes retries); tag `session` |
-| `losergrid_solr_query_seconds_*` | histogram | Solr queries in the `ql` path; tag `outcome` = `success`/`error` |
+| `losergrid_search_query_seconds_*` | histogram | Search queries in the `ql` path; tags `backend` (`solr`, ...) and `outcome` (`success`/`error`) |
 | `losergrid_nats_publish_seconds_*` | histogram | NATS JetStream publishes; tag `outcome` = `success`/`error` |
 | `losergrid_activity_fanout_delivered_total` | counter | Activity fan-out events written to feeds and acked |
 | `losergrid_activity_fanout_failed_total` | counter | Fan-out attempts that failed (each retry counts) or unreadable events |
@@ -273,7 +273,7 @@ Access: these are ordinary app-data paths. The built-in `default` role (`get,pos
 | `losergrid_activity_fanout_pending` | gauge | Fan-out events not yet acked (pending plus in flight), refreshed every 5 s; a steadily rising value means a stuck or slow consumer |
 | `losergrid_activity_fanout_inline_total` | counter | API-side inline fan-out after a failed publish; tag `outcome` = `success`/`error` (`error` means the post got a 503) |
 
-**Tracing.** OpenTelemetry is off by default (`quarkus.otel.sdk.disabled=true`). Turn it on with `QUARKUS_OTEL_SDK_DISABLED=false` and `QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT=http://<collector>:4317`. A request trace holds the HTTP span, `cassandra.execute`/`cassandra.prepare`, `solr.query` and `nats.publish`. The trace context travels in NATS message headers; the indexer's `indexer.index_batch` span is a separate trace with a link to each producing request.
+**Tracing.** OpenTelemetry is off by default (`quarkus.otel.sdk.disabled=true`). Turn it on with `QUARKUS_OTEL_SDK_DISABLED=false` and `QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT=http://<collector>:4317`. A request trace holds the HTTP span, `cassandra.execute`/`cassandra.prepare`, `search.query` and `nats.publish`. The trace context travels in NATS message headers; the indexer's `indexer.index_batch` span is a separate trace with a link to each producing request.
 
 **Logs.** Set `LOSERGRID_LOG_JSON=true` for one JSON object per log line (off by default).
 

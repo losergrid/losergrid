@@ -75,17 +75,19 @@ public class FullStackTestResource implements QuarkusTestResourceLifecycleManage
         InetSocketAddress cassandraAddr = cassandra.getContactPoint();
         String natsUrl = "nats://" + nats.getHost() + ":" + nats.getMappedPort(4222);
 
-        return Map.of(
-                "losergrid.cassandra.enabled", "true",
-                "losergrid.cassandra.contact-points", cassandraAddr.getHostString() + ":" + cassandraAddr.getPort(),
-                "losergrid.cassandra.local-datacenter", cassandra.getLocalDatacenter(),
-                "losergrid.cassandra.keyspace", "losergrid_fullstack_it",
-                "losergrid.solr.enabled", "true",
-                "losergrid.solr.url", solrUrl,
-                "losergrid.solr.collection", SOLR_COLLECTION,
-                "losergrid.nats.enabled", "true",
-                "losergrid.nats.url", natsUrl,
-                "losergrid.nats.indexer-enabled", "true");
+        return Map.ofEntries(
+                Map.entry("losergrid.cassandra.enabled", "true"),
+                Map.entry("losergrid.cassandra.contact-points", cassandraAddr.getHostString() + ":" + cassandraAddr.getPort()),
+                Map.entry("losergrid.cassandra.local-datacenter", cassandra.getLocalDatacenter()),
+                Map.entry("losergrid.cassandra.keyspace", "losergrid_fullstack_it"),
+                Map.entry("losergrid.search.enabled", "true"),
+                Map.entry("losergrid.search.backend", "solr"),
+                Map.entry("losergrid.solr.enabled", "true"),
+                Map.entry("losergrid.solr.url", solrUrl),
+                Map.entry("losergrid.solr.collection", SOLR_COLLECTION),
+                Map.entry("losergrid.nats.enabled", "true"),
+                Map.entry("losergrid.nats.url", natsUrl),
+                Map.entry("losergrid.nats.indexer-enabled", "true"));
     }
 
     @Override

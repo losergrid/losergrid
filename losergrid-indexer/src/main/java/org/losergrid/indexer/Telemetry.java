@@ -25,14 +25,14 @@ import java.util.concurrent.TimeUnit;
  */
 public final class Telemetry {
 
-    /** Time from entity write to Solr indexing, in milliseconds. */
+    /** Time from entity write to search indexing, in milliseconds. */
     public static final String INDEXER_LAG = "losergrid.indexer.lag.ms";
-    /** Entities (documents) the indexer wrote to or removed from Solr. */
+    /** Entities (documents) the indexer wrote to or removed from the search index. */
     public static final String INDEXER_INDEXED = "losergrid.indexer.documents.indexed";
     /** Indexer batches or events that failed (retry, dead-letter or poison message). */
     public static final String INDEXER_FAILURES = "losergrid.indexer.failures";
-    /** Latency of Solr queries issued by the API query path; tag {@code outcome}. */
-    public static final String SOLR_QUERY = "losergrid.solr.query";
+    /** Latency of search queries issued by the API query path; tags {@code backend}, {@code outcome}. */
+    public static final String SEARCH_QUERY = "losergrid.search.query";
     /** Latency of NATS JetStream publishes; tag {@code outcome}. */
     public static final String NATS_PUBLISH = "losergrid.nats.publish";
 
@@ -63,13 +63,13 @@ public final class Telemetry {
         this.openTelemetry = Objects.requireNonNull(openTelemetry, "openTelemetry");
         this.tracer = openTelemetry.getTracer(INSTRUMENTATION);
         this.lag = DistributionSummary.builder(INDEXER_LAG)
-                .description("Time from entity write to Solr indexing")
+                .description("Time from entity write to search indexing")
                 .publishPercentileHistogram()
                 .minimumExpectedValue(1.0)
                 .maximumExpectedValue((double) Duration.ofMinutes(10).toMillis())
                 .register(registry);
         this.indexed = Counter.builder(INDEXER_INDEXED)
-                .description("Entities written to or removed from Solr by the indexer")
+                .description("Entities written to or removed from the search index by the indexer")
                 .register(registry);
         this.failures = Counter.builder(INDEXER_FAILURES)
                 .description("Indexing events or batches that failed")
@@ -152,13 +152,13 @@ public final class Telemetry {
     }
 
     /** Starts a timed, traced operation made current on this thread. Close it when done. */
-    public Op timedOp(String spanName, String timerName, SpanKind kind) {
-        return new Op(spanName, timerName, kind, true);
+    public Op timedOp(String spanName, String timerName, SpanKind kind, String... extraTags) {
+        return new Op(spanName, timerName, kind, true, extraTags);
     }
 
     /** Like {@link #timedOp} but the span is not made current (for asynchronous completion). */
-    public Op detachedOp(String spanName, String timerName, SpanKind kind) {
-        return new Op(spanName, timerName, kind, false);
+    public Op detachedOp(String spanName, String timerName, SpanKind kind, String... extraTags) {
+        return new Op(spanName, timerName, kind, false, extraTags);
     }
 
     public SpanBuilder spanBuilder(String name) {
@@ -170,12 +170,17 @@ public final class Telemetry {
         private final Span span;
         private final Scope scope;
         private final String timerName;
+        private final String[] extraTags;
         private final long startNanos = System.nanoTime();
         private volatile boolean failed;
         private boolean closed;
 
-        private Op(String spanName, String timerName, SpanKind kind, boolean makeCurrent) {
+        private Op(String spanName, String timerName, SpanKind kind, boolean makeCurrent, String... extraTags) {
+            if (extraTags.length % 2 != 0) {
+                throw new IllegalArgumentException("extraTags must be key/value pairs");
+            }
             this.timerName = timerName;
+            this.extraTags = extraTags;
             this.span = tracer.spanBuilder(spanName).setSpanKind(kind).startSpan();
             this.scope = makeCurrent ? span.makeCurrent() : null;
         }
@@ -201,9 +206,12 @@ public final class Telemetry {
             }
             span.end();
             if (timerName != null) {
-                Timer.builder(timerName)
-                        .tag("outcome", failed ? "error" : "success")
-                        .publishPercentileHistogram()
+                Timer.Builder builder = Timer.builder(timerName)
+                        .tag("outcome", failed ? "error" : "success");
+                if (extraTags.length > 0) {
+                    builder.tags(extraTags);
+                }
+                builder.publishPercentileHistogram()
                         .minimumExpectedValue(Duration.ofMillis(1))
                         .maximumExpectedValue(Duration.ofSeconds(30))
                         .register(registry)

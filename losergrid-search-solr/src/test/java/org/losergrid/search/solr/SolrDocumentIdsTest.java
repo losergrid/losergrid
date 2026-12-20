@@ -1,4 +1,4 @@
-package org.losergrid.indexer;
+package org.losergrid.search.solr;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
