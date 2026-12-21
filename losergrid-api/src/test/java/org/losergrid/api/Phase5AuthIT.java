@@ -100,7 +100,7 @@ class Phase5AuthIT {
         as(su).when().get("/management/organizations").then().statusCode(200)
                 .body("data.organizations.name", hasItem("acme"));
         as(ada).when().post("/management/apps/" + appId + "/reindex").then().statusCode(400)
-                .body("error", equalTo("solr_disabled"));
+                .body("error", equalTo("search_disabled"));
         as(eve).when().post("/management/apps/" + appId + "/reindex").then().statusCode(403);
 
         // ---- 2. Built-in roles ---------------------------------------------------------------

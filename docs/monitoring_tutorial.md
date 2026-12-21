@@ -92,7 +92,7 @@ The panels follow the path of a request: HTTP in, then Cassandra, NATS, the inde
 | **Indexer lag p50 / p99** | `losergrid_indexer_lag_ms` | Under about 1.5 s | Rising steadily: the indexer is falling behind and search results are stale |
 | **Indexer throughput and failures** | `losergrid_indexer_documents_indexed_total`, `losergrid_indexer_failures_total` | Indexed rate follows the write rate; failures 0 | Any failures: batches are retried, then dead-lettered (see §5) |
 | **CQL request latency p50 / p99** | `losergrid_session_cql_requests_seconds` | About 1–5 ms | Tens of ms or more: Cassandra is overloaded, compacting or short of heap |
-| **Solr query latency p50 / p99** (+ errors/s) | `losergrid_solr_query_seconds` | Low tens of ms | Errors above 0, or latency growing with data size |
+| **Search query latency p50 / p99** (+ errors/s) | `losergrid_search_query_seconds` | Low tens of ms | Errors above 0, or latency growing with data size |
 | **NATS publish latency p99 and failures** | `losergrid_nats_publish_seconds` | Under 5 ms, failures 0 | Failures: the write is already in Cassandra, but the API returns 500 and the entity is not indexed |
 
 Two rules help you read the panels:
@@ -133,7 +133,7 @@ curl -s localhost:8080/q/metrics | grep -o '^losergrid_[a-z_]*' | sort -u
 | `losergrid_indexer_documents_indexed_total` | counter | none |
 | `losergrid_indexer_failures_total` | counter | none |
 | `losergrid_session_cql_requests_seconds_*` | histogram | `session` |
-| `losergrid_solr_query_seconds_*` | histogram | `outcome` = `success` / `error` |
+| `losergrid_search_query_seconds_*` | histogram | `backend` (`solr`, ...), `outcome` = `success` / `error` |
 | `losergrid_nats_publish_seconds_*` | histogram | `outcome` = `success` / `error` |
 
 No metric has an org, app, collection or entity label. That keeps the number of time series small,
@@ -176,8 +176,8 @@ sum(rate(losergrid_indexer_documents_indexed_total[5m]))
 Solr query error share:
 
 ```promql
-sum(rate(losergrid_solr_query_seconds_count{outcome="error"}[5m]))
-  / sum(rate(losergrid_solr_query_seconds_count[5m]))
+sum(rate(losergrid_search_query_seconds_count{outcome="error"}[5m]))
+  / sum(rate(losergrid_search_query_seconds_count[5m]))
 ```
 
 Notes:
@@ -216,7 +216,7 @@ POST /{org}/{app}/{collection}          15 ms
 |---|---|
 | `GET` / `POST` / `PUT` / `DELETE <route>` | The HTTP request. Tags: `http.route`, `http.response.status_code`, `url.path`, `client.address`. |
 | `cassandra.execute`, `cassandra.prepare` | One CQL statement. Many short ones are normal: one write touches several tables. |
-| `solr.query` | The Solr part of a `ql` query or a connection list. |
+| `search.query` | The search backend part of a `ql` query or a connection list (`db.system` names the backend). |
 | `nats.publish` | The event that the indexer and activity fan-out consume. |
 | `indexer.index_batch` | One indexer batch (up to 100 events). **A separate trace.** |
 

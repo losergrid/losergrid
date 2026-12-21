@@ -377,7 +377,7 @@
             "type": "prometheus",
             "uid": "losergrid-prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (le) (rate(losergrid_solr_query_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(losergrid_search_query_seconds_bucket[$__rate_interval])))",
           "legendFormat": "p50"
         },
         {
@@ -386,7 +386,7 @@
             "type": "prometheus",
             "uid": "losergrid-prometheus"
           },
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(losergrid_solr_query_seconds_bucket[$__rate_interval])))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(losergrid_search_query_seconds_bucket[$__rate_interval])))",
           "legendFormat": "p99"
         },
         {
@@ -395,7 +395,7 @@
             "type": "prometheus",
             "uid": "losergrid-prometheus"
           },
-          "expr": "sum(rate(losergrid_solr_query_seconds_count{outcome=\"error\"}[$__rate_interval]))",
+          "expr": "sum(rate(losergrid_search_query_seconds_count{outcome=\"error\"}[$__rate_interval]))",
           "legendFormat": "errors/s"
         }
       ]

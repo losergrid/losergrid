@@ -13,21 +13,27 @@ import io.nats.client.Message;
 import io.nats.client.Nats;
 import io.nats.client.PullSubscribeOptions;
 import io.nats.client.api.ConsumerConfiguration;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.apache.solr.client.solrj.SolrClient;
 import org.apache.solr.client.solrj.SolrQuery;
+import org.apache.solr.client.solrj.SolrRequest;
+import org.apache.solr.client.solrj.SolrServerException;
 import org.apache.solr.client.solrj.impl.HttpJdkSolrClient;
 import org.apache.solr.client.solrj.request.CollectionAdminRequest;
 import org.apache.solr.client.solrj.response.QueryResponse;
 import org.apache.solr.common.SolrDocument;
 import org.apache.solr.common.SolrInputDocument;
+import org.apache.solr.common.util.NamedList;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -35,6 +41,11 @@ import org.losergrid.core.event.EntityEvent;
 import org.losergrid.core.index.JsonFlattener;
 import org.losergrid.core.model.Application;
 import org.losergrid.core.model.Entity;
+import org.losergrid.search.IndexBatchResult;
+import org.losergrid.search.IndexDocument;
+import org.losergrid.search.ReindexResult;
+import org.losergrid.search.solr.SolrDocumentIds;
+import org.losergrid.search.solr.SolrSearchBackend;
 import org.losergrid.storage.cql.EntityRepository;
 import org.losergrid.storage.cql.GraphRepository;
 import org.losergrid.storage.cql.SchemaMigrator;
@@ -79,9 +90,10 @@ class IndexerPipelineIT {
     private static EntityRepository entities;
     private static GraphRepository graph;
     private static SolrClient solrClient;
+    private static SolrSearchBackend searchBackend;
     private static Connection nats;
     private static NatsEventPublisher publisher;
-    private static SolrEntityIndexer indexer;
+    private static EntityIndexingService indexer;
     private static IndexerWorker worker;
 
     @BeforeAll
@@ -126,7 +138,8 @@ class IndexerPipelineIT {
         nats = Nats.connect(natsUrl);
         NatsStreams.ensureStreams(nats.jetStreamManagement());
         publisher = new NatsEventPublisher(nats.jetStream(), MAPPER);
-        indexer = new SolrEntityIndexer(solrClient, SOLR_COLLECTION, entities, graph, new JsonFlattener());
+        searchBackend = new SolrSearchBackend(solrClient, SOLR_COLLECTION);
+        indexer = new EntityIndexingService(searchBackend.indexer(), entities, graph, new JsonFlattener());
         worker = new IndexerWorker(nats, indexer, MAPPER);
         worker.start();
     }
@@ -147,25 +160,85 @@ class IndexerPipelineIT {
         }
     }
 
+    private static IndexDocument item(UUID appId, UUID id, long version) {
+        Instant now = Instant.now();
+        return new IndexDocument(appId, "items", id, "item", version, now, now, Map.of(), List.of(), List.of());
+    }
+
+    private static List<Object> visibleVersions(IndexDocument doc) throws Exception {
+        SolrQuery query = new SolrQuery("id:\"" + SolrDocumentIds.of(doc.id()) + "\"").setFields("version_l");
+        return solrClient.query(SOLR_COLLECTION, query).getResults().stream()
+                .map(hit -> hit.getFieldValue("version_l")).toList();
+    }
+
+    @Test
+    void rejectsStaleWriteBeforeCommitAndWaitsForSearchVisibility() throws Exception {
+        var writer = searchBackend.indexer();
+        IndexDocument newer = item(UUID.randomUUID(), UUID.randomUUID(), 2);
+        IndexDocument older = item(newer.appId(), newer.entityId(), 1);
+        writer.upsertBatch(List.of(newer), false);
+        assertThat(writer.upsertBatch(List.of(older), false)).isEqualTo(new IndexBatchResult(0, 0, 1));
+        writer.commit();
+        assertThat(visibleVersions(newer)).containsExactly(2L);
+
+        IndexDocument latest = item(newer.appId(), newer.entityId(), 3);
+        writer.upsertBatch(List.of(latest), true);
+        assertThat(visibleVersions(latest)).containsExactly(3L);
+        writer.deleteBatch(List.of(latest.id()), true);
+        assertThat(visibleVersions(latest)).isEmpty();
+    }
+
+    @Test
+    void retriesPartialBatchWhenAnotherWriterWinsAfterLookup() throws Exception {
+        UUID app = UUID.randomUUID();
+        IndexDocument first = item(app, UUID.randomUUID(), 1);
+        IndexDocument older = item(app, UUID.randomUUID(), 1);
+        IndexDocument newer = item(app, older.entityId(), 2);
+        // Insert a competing write after the first lookup and before the batch reaches Solr.
+        SolrClient racingClient = new SolrClient() {
+            private boolean injected;
+
+            @Override
+            public NamedList<Object> request(SolrRequest<?> request, String collection)
+                    throws SolrServerException, IOException {
+                var response = solrClient.request(request, collection);
+                if (!injected) {
+                    injected = true;
+                    searchBackend.indexer().upsertBatch(List.of(newer), false);
+                }
+                return response;
+            }
+
+            @Override
+            public void close() {
+                // The fixture owns the delegate.
+            }
+        };
+        var writer = new SolrSearchBackend(racingClient, SOLR_COLLECTION).indexer();
+        assertThat(writer.upsertBatch(List.of(first, older), true)).isEqualTo(new IndexBatchResult(1, 0, 1));
+        assertThat(visibleVersions(first)).containsExactly(1L);
+        assertThat(visibleVersions(newer)).containsExactly(2L);
+    }
+
     @Test
     void versionGuardHandlesLargeBatches() throws Exception {
         // The encoded version lookup for 200 composite IDs exceeds Solr's request-line limit.
         UUID appId = UUID.randomUUID();
-        List<SolrInputDocument> batch = new ArrayList<>();
+        Instant now = Instant.now();
+        List<IndexDocument> batch = new ArrayList<>();
         for (int i = 0; i < 200; i++) {
-            SolrInputDocument doc = new SolrInputDocument();
-            doc.setField("id", SolrDocumentIds.of(appId, UUID.randomUUID()));
-            doc.setField("version_l", 1L);
-            batch.add(doc);
+            batch.add(new IndexDocument(
+                    appId, "items", UUID.randomUUID(), "item", 1L, now, now, Map.of(), List.of(), List.of()));
         }
 
+        IndexDocument last = batch.getLast();
         SolrInputDocument newer = new SolrInputDocument();
-        newer.setField("id", batch.getLast().getFieldValue("id"));
+        newer.setField("id", SolrDocumentIds.of(appId, last.entityId()));
         newer.setField("version_l", 2L);
         solrClient.add(SOLR_COLLECTION, newer);
         solrClient.commit(SOLR_COLLECTION);
 
-        var result = indexer.upsertDocumentsWithVersionGuard(batch, true);
+        IndexBatchResult result = searchBackend.indexer().upsertBatch(batch, true);
         assertThat(result.upserted()).isEqualTo(199);
         assertThat(result.skippedStale()).isEqualTo(1);
     }
@@ -210,14 +283,11 @@ class IndexerPipelineIT {
                 MAPPER.createObjectNode().put("rating", 4.9));
         assertThat(updatedThai.version()).isEqualTo(2L);
 
-        SolrInputDocument v2Doc = new SolrDocumentBuilder(new JsonFlattener())
-                .build(app.id(), updatedThai, List.of("likes:" + dave.uuid()), List.of());
-        assertThat(indexer.upsertDocumentsWithVersionGuard(List.of(v2Doc), true).upserted()).isEqualTo(1);
+        IndexDocument v2Doc = indexer.toDocument(app.id(), updatedThai, List.of("likes:" + dave.uuid()), List.of());
+        assertThat(searchBackend.indexer().upsertBatch(List.of(v2Doc), true).upserted()).isEqualTo(1);
 
-        SolrInputDocument staleV1Doc = new SolrDocumentBuilder(new JsonFlattener())
-                .build(app.id(), thai, List.of(), List.of());
-        SolrEntityIndexer.IndexBatchResult staleResult =
-                indexer.upsertDocumentsWithVersionGuard(List.of(staleV1Doc), true);
+        IndexDocument staleV1Doc = indexer.toDocument(app.id(), thai, List.of(), List.of());
+        IndexBatchResult staleResult = searchBackend.indexer().upsertBatch(List.of(staleV1Doc), true);
         assertThat(staleResult.skippedStale()).isEqualTo(1);
         assertThat(staleResult.upserted()).isZero();
 
@@ -251,7 +321,7 @@ class IndexerPipelineIT {
         assertThat(solrClient.query(SOLR_COLLECTION, new SolrQuery("*:*")).getResults().getNumFound())
                 .isZero();
 
-        SolrEntityIndexer.ReindexResult reindex = indexer.reindexApp(app.id(), 10);
+        ReindexResult reindex = indexer.reindexApp(app.id(), 10);
         assertThat(reindex.indexed()).isEqualTo(2L);
         assertThat(reindex.collections()).isEqualTo(2);
 

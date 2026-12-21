@@ -39,16 +39,18 @@ class TelemetryTest {
     }
 
     @Test
-    void timedOpTagsOutcome() {
+    void timedOpTagsOutcomeAndExtraTags() {
         Telemetry t = Telemetry.noop();
-        try (Telemetry.Op op = t.timedOp("x", Telemetry.SOLR_QUERY, SpanKind.CLIENT)) {
+        try (Telemetry.Op op = t.timedOp("x", Telemetry.SEARCH_QUERY, SpanKind.CLIENT, "backend", "solr")) {
             assertThat(op.span()).isNotNull();
         }
-        try (Telemetry.Op op = t.timedOp("x", Telemetry.SOLR_QUERY, SpanKind.CLIENT)) {
+        try (Telemetry.Op op = t.timedOp("x", Telemetry.SEARCH_QUERY, SpanKind.CLIENT, "backend", "solr")) {
             op.fail(new IllegalStateException("boom"));
         }
-        assertThat(t.registry().get(Telemetry.SOLR_QUERY).tag("outcome", "success").timer().count()).isEqualTo(1);
-        assertThat(t.registry().get(Telemetry.SOLR_QUERY).tag("outcome", "error").timer().count()).isEqualTo(1);
+        assertThat(t.registry().get(Telemetry.SEARCH_QUERY)
+                .tag("backend", "solr").tag("outcome", "success").timer().count()).isEqualTo(1);
+        assertThat(t.registry().get(Telemetry.SEARCH_QUERY)
+                .tag("backend", "solr").tag("outcome", "error").timer().count()).isEqualTo(1);
     }
 
     @Test

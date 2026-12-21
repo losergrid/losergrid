@@ -1,4 +1,4 @@
-package org.losergrid.ql;
+package org.losergrid.search.solr;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -8,6 +8,7 @@ import org.apache.solr.client.solrj.SolrQuery;
 import org.apache.solr.common.params.CursorMarkParams;
 import org.junit.jupiter.api.Test;
 import org.losergrid.core.exception.BadRequestException;
+import org.losergrid.ql.QueryScope;
 
 class SolrQueryCompilerTest {
 

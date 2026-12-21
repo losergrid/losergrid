@@ -1,4 +1,4 @@
-package org.losergrid.indexer;
+package org.losergrid.search.solr;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -12,6 +12,7 @@ import org.apache.solr.common.SolrInputDocument;
 import org.junit.jupiter.api.Test;
 import org.losergrid.core.index.JsonFlattener;
 import org.losergrid.core.model.Entity;
+import org.losergrid.search.IndexDocument;
 
 class SolrDocumentBuilderTest {
 
@@ -30,13 +31,14 @@ class SolrDocumentBuilderTest {
         props.putArray("tags").add("thai").add("curry");
 
         Entity entity = new Entity(entityId, "restaurants", "restaurant", "thai villa", 3L, created, modified, props);
-        SolrDocumentBuilder builder = new SolrDocumentBuilder(new JsonFlattener());
-
-        SolrInputDocument doc = builder.build(
+        IndexDocument indexDoc = IndexDocument.fromEntity(
                 appId,
                 entity,
+                new JsonFlattener().flatten(entity.properties()),
                 List.of("likes:u1", "likes:u2"),
                 List.of("featured_in:c1"));
+
+        SolrInputDocument doc = new SolrDocumentBuilder().build(indexDoc);
 
         assertThat(doc.getFieldValue("id")).isEqualTo(appId + "!" + entityId);
         assertThat(doc.getFieldValue("app_id_s")).isEqualTo(appId.toString());

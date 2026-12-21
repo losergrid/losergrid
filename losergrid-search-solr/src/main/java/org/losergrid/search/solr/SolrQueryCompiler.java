@@ -1,4 +1,4 @@
-package org.losergrid.ql;
+package org.losergrid.search.solr;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -15,7 +15,9 @@ import org.apache.solr.client.solrj.SolrQuery;
 import org.apache.solr.client.solrj.util.ClientUtils;
 import org.apache.solr.common.params.CursorMarkParams;
 import org.losergrid.core.exception.BadRequestException;
-import org.losergrid.core.index.SolrFieldType;
+import org.losergrid.core.index.IndexFieldType;
+import org.losergrid.ql.QlParser;
+import org.losergrid.ql.QueryScope;
 import org.losergrid.ql.ast.ComparisonOp;
 import org.losergrid.ql.ast.QlExpr;
 import org.losergrid.ql.ast.QlQuery;
@@ -23,7 +25,7 @@ import org.losergrid.ql.ast.QlSort;
 import org.losergrid.ql.ast.QlValue;
 
 /**
- * Compiles a Usergrid {@code ql} string and mandatory {@link QueryScope} into a {@link SolrQuery}
+ * Compiles a Usergrid {@link QlQuery} AST and mandatory {@link QueryScope} into a {@link SolrQuery}
  * using deterministic dynamic fields, {@code _route_} shard targeting, and {@code cursorMark} paging.
  */
 public final class SolrQueryCompiler {
@@ -34,19 +36,24 @@ public final class SolrQueryCompiler {
     }
 
     public CompiledQuery compile(String ql, QueryScope scope, int limit, String cursor) {
+        QlQuery ast = QlParser.parseAst(ql);
+        return new CompiledQuery(ast, compile(ast, scope, limit, cursor));
+    }
+
+    public SolrQuery compile(QlQuery ast, QueryScope scope, int limit, String cursor) {
+        Objects.requireNonNull(ast, "ast");
         Objects.requireNonNull(scope, "scope");
         if (limit < 1 || limit > MAX_LIMIT) {
             throw new BadRequestException("invalid_limit",
                     "limit must be between 1 and " + MAX_LIMIT);
         }
 
-        QlQuery ast = QlParser.parseAst(ql);
         SolrQuery solr = new SolrQuery();
 
         injectScope(solr, scope);
         solr.setQuery(ast.where() == null ? "*:*" : compileExpr(ast.where()));
 
-        Map<String, SolrFieldType> typeHints = new LinkedHashMap<>();
+        Map<String, IndexFieldType> typeHints = new LinkedHashMap<>();
         collectTypeHints(ast.where(), typeHints);
         applySorting(solr, ast.orderBy(), typeHints);
 
@@ -58,7 +65,7 @@ public final class SolrQueryCompiler {
                 : cursor;
         solr.set(CursorMarkParams.CURSOR_MARK_PARAM, cursorMark);
 
-        return new CompiledQuery(ast, solr);
+        return solr;
     }
 
     private static void injectScope(SolrQuery solr, QueryScope scope) {
@@ -133,8 +140,8 @@ public final class SolrQueryCompiler {
         return switch (val) {
             case QlValue.Str s -> compileStringOrDateComparison(prop, op, s.value());
             case QlValue.UuidVal u -> compilePair(
-                    SolrFieldType.STRING.fieldName(prop, false),
-                    SolrFieldType.STRING.fieldName(prop, true),
+                    IndexFieldType.STRING.fieldName(prop, false),
+                    IndexFieldType.STRING.fieldName(prop, true),
                     formatStringOperand(op, u.value().toString()));
             case QlValue.Bool b -> {
                 if (op != ComparisonOp.EQ) {
@@ -143,8 +150,8 @@ public final class SolrQueryCompiler {
                 }
                 String boolStr = Boolean.toString(b.value());
                 yield compilePair(
-                        SolrFieldType.BOOLEAN.fieldName(prop, false),
-                        SolrFieldType.BOOLEAN.fieldName(prop, true),
+                        IndexFieldType.BOOLEAN.fieldName(prop, false),
+                        IndexFieldType.BOOLEAN.fieldName(prop, true),
                         boolStr);
             }
             case QlValue.Int i -> compileNumericIntComparison(prop, op, i.value());
@@ -155,13 +162,13 @@ public final class SolrQueryCompiler {
     private static String compileStringOrDateComparison(String prop, ComparisonOp op, String raw) {
         Optional<Instant> maybeDate = parseIsoDate(raw);
         if (maybeDate.isPresent()) {
-            String dtField = SolrFieldType.DATE.fieldName(prop, false);
+            String dtField = IndexFieldType.DATE.fieldName(prop, false);
             return dtField + ":" + formatDateOperand(op, maybeDate.get());
         }
         String operand = formatStringOperand(op, raw.toLowerCase(Locale.ROOT));
         return compilePair(
-                SolrFieldType.STRING.fieldName(prop, false),
-                SolrFieldType.STRING.fieldName(prop, true),
+                IndexFieldType.STRING.fieldName(prop, false),
+                IndexFieldType.STRING.fieldName(prop, true),
                 operand);
     }
 
@@ -169,24 +176,24 @@ public final class SolrQueryCompiler {
         String longOp = formatLongOperand(op, value);
         String doubleOp = formatDoubleOperand(op, (double) value);
         return "("
-                + SolrFieldType.LONG.fieldName(prop, false) + ":" + longOp
-                + " OR " + SolrFieldType.LONG.fieldName(prop, true) + ":" + longOp
-                + " OR " + SolrFieldType.DOUBLE.fieldName(prop, false) + ":" + doubleOp
-                + " OR " + SolrFieldType.DOUBLE.fieldName(prop, true) + ":" + doubleOp
+                + IndexFieldType.LONG.fieldName(prop, false) + ":" + longOp
+                + " OR " + IndexFieldType.LONG.fieldName(prop, true) + ":" + longOp
+                + " OR " + IndexFieldType.DOUBLE.fieldName(prop, false) + ":" + doubleOp
+                + " OR " + IndexFieldType.DOUBLE.fieldName(prop, true) + ":" + doubleOp
                 + ")";
     }
 
     private static String compileNumericDecComparison(String prop, ComparisonOp op, double value) {
         String doubleOp = formatDoubleOperand(op, value);
         List<String> clauses = new ArrayList<>(4);
-        clauses.add(SolrFieldType.DOUBLE.fieldName(prop, false) + ":" + doubleOp);
-        clauses.add(SolrFieldType.DOUBLE.fieldName(prop, true) + ":" + doubleOp);
+        clauses.add(IndexFieldType.DOUBLE.fieldName(prop, false) + ":" + doubleOp);
+        clauses.add(IndexFieldType.DOUBLE.fieldName(prop, true) + ":" + doubleOp);
 
         if (op == ComparisonOp.EQ) {
             if (value == Math.rint(value) && value >= Long.MIN_VALUE && value <= Long.MAX_VALUE) {
                 String longOp = formatLongOperand(ComparisonOp.EQ, (long) value);
-                clauses.add(SolrFieldType.LONG.fieldName(prop, false) + ":" + longOp);
-                clauses.add(SolrFieldType.LONG.fieldName(prop, true) + ":" + longOp);
+                clauses.add(IndexFieldType.LONG.fieldName(prop, false) + ":" + longOp);
+                clauses.add(IndexFieldType.LONG.fieldName(prop, true) + ":" + longOp);
             }
         } else {
             String intRange = switch (op) {
@@ -196,8 +203,8 @@ public final class SolrQueryCompiler {
                 case LTE -> "[* TO " + ((long) Math.floor(value)) + "]";
                 default -> throw new IllegalStateException("Unexpected op: " + op);
             };
-            clauses.add(SolrFieldType.LONG.fieldName(prop, false) + ":" + intRange);
-            clauses.add(SolrFieldType.LONG.fieldName(prop, true) + ":" + intRange);
+            clauses.add(IndexFieldType.LONG.fieldName(prop, false) + ":" + intRange);
+            clauses.add(IndexFieldType.LONG.fieldName(prop, true) + ":" + intRange);
         }
 
         return "(" + String.join(" OR ", clauses) + ")";
@@ -208,8 +215,8 @@ public final class SolrQueryCompiler {
         if (pattern.isBlank()) {
             throw new BadRequestException("invalid_query", "contains pattern must not be blank");
         }
-        String singleField = SolrFieldType.TEXT.fieldName(contains.property(), false);
-        String multiField = SolrFieldType.TEXT.fieldName(contains.property(), true);
+        String singleField = IndexFieldType.TEXT.fieldName(contains.property(), false);
+        String multiField = IndexFieldType.TEXT.fieldName(contains.property(), true);
 
         if (pattern.indexOf('*') >= 0 || pattern.indexOf('?') >= 0) {
             String[] tokens = pattern.trim().split("\\s+");
@@ -234,14 +241,14 @@ public final class SolrQueryCompiler {
 
     private static String compileWithin(QlExpr.Within within) {
         double km = within.distanceMeters() / 1000.0;
-        String geoField = SolrFieldType.GEO_POINT.fieldName(within.property(), false);
+        String geoField = IndexFieldType.GEO_POINT.fieldName(within.property(), false);
         String localParams = "{!geofilt sfield=" + geoField
                 + " pt=" + within.latitude() + "," + within.longitude()
                 + " d=" + km + "}";
         return "_query_:" + quote(localParams);
     }
 
-    private static void collectTypeHints(QlExpr expr, Map<String, SolrFieldType> hints) {
+    private static void collectTypeHints(QlExpr expr, Map<String, IndexFieldType> hints) {
         if (expr == null) {
             return;
         }
@@ -256,25 +263,25 @@ public final class SolrQueryCompiler {
             }
             case QlExpr.Not n -> collectTypeHints(n.expr(), hints);
             case QlExpr.Comparison c -> {
-                SolrFieldType hint = switch (c.value()) {
-                    case QlValue.Dec ignored -> SolrFieldType.DOUBLE;
-                    case QlValue.Int ignored -> SolrFieldType.LONG;
-                    case QlValue.Bool ignored -> SolrFieldType.BOOLEAN;
-                    case QlValue.UuidVal ignored -> SolrFieldType.STRING;
+                IndexFieldType hint = switch (c.value()) {
+                    case QlValue.Dec ignored -> IndexFieldType.DOUBLE;
+                    case QlValue.Int ignored -> IndexFieldType.LONG;
+                    case QlValue.Bool ignored -> IndexFieldType.BOOLEAN;
+                    case QlValue.UuidVal ignored -> IndexFieldType.STRING;
                     case QlValue.Str s -> parseIsoDate(s.value()).isPresent()
-                            ? SolrFieldType.DATE
-                            : SolrFieldType.STRING;
+                            ? IndexFieldType.DATE
+                            : IndexFieldType.STRING;
                 };
                 hints.putIfAbsent(c.property(), hint);
             }
-            case QlExpr.Contains c -> hints.putIfAbsent(c.property(), SolrFieldType.STRING);
+            case QlExpr.Contains c -> hints.putIfAbsent(c.property(), IndexFieldType.STRING);
             case QlExpr.Within ignored -> {
             }
         }
     }
 
     private static void applySorting(
-            SolrQuery solr, List<QlSort> orderBy, Map<String, SolrFieldType> hints) {
+            SolrQuery solr, List<QlSort> orderBy, Map<String, IndexFieldType> hints) {
         if (orderBy.isEmpty()) {
             solr.addSort("p.created_l", SolrQuery.ORDER.desc);
             solr.addSort("id", SolrQuery.ORDER.desc);
@@ -300,23 +307,23 @@ public final class SolrQueryCompiler {
             } else if ("modified".equalsIgnoreCase(prop)) {
                 solr.addSort("p.modified_l", order);
             } else {
-                SolrFieldType hint = hints.get(prop);
-                if (hint == SolrFieldType.DOUBLE) {
-                    solr.addSort(SolrFieldType.DOUBLE.fieldName(prop, false), order);
-                    solr.addSort(SolrFieldType.LONG.fieldName(prop, false), order);
-                } else if (hint == SolrFieldType.LONG) {
-                    solr.addSort(SolrFieldType.LONG.fieldName(prop, false), order);
-                    solr.addSort(SolrFieldType.DOUBLE.fieldName(prop, false), order);
-                } else if (hint == SolrFieldType.STRING) {
-                    solr.addSort(SolrFieldType.STRING.fieldName(prop, false), order);
-                } else if (hint == SolrFieldType.BOOLEAN) {
-                    solr.addSort(SolrFieldType.BOOLEAN.fieldName(prop, false), order);
-                } else if (hint == SolrFieldType.DATE) {
-                    solr.addSort(SolrFieldType.DATE.fieldName(prop, false), order);
+                IndexFieldType hint = hints.get(prop);
+                if (hint == IndexFieldType.DOUBLE) {
+                    solr.addSort(IndexFieldType.DOUBLE.fieldName(prop, false), order);
+                    solr.addSort(IndexFieldType.LONG.fieldName(prop, false), order);
+                } else if (hint == IndexFieldType.LONG) {
+                    solr.addSort(IndexFieldType.LONG.fieldName(prop, false), order);
+                    solr.addSort(IndexFieldType.DOUBLE.fieldName(prop, false), order);
+                } else if (hint == IndexFieldType.STRING) {
+                    solr.addSort(IndexFieldType.STRING.fieldName(prop, false), order);
+                } else if (hint == IndexFieldType.BOOLEAN) {
+                    solr.addSort(IndexFieldType.BOOLEAN.fieldName(prop, false), order);
+                } else if (hint == IndexFieldType.DATE) {
+                    solr.addSort(IndexFieldType.DATE.fieldName(prop, false), order);
                 } else {
-                    solr.addSort(SolrFieldType.DOUBLE.fieldName(prop, false), order);
-                    solr.addSort(SolrFieldType.LONG.fieldName(prop, false), order);
-                    solr.addSort(SolrFieldType.STRING.fieldName(prop, false), order);
+                    solr.addSort(IndexFieldType.DOUBLE.fieldName(prop, false), order);
+                    solr.addSort(IndexFieldType.LONG.fieldName(prop, false), order);
+                    solr.addSort(IndexFieldType.STRING.fieldName(prop, false), order);
                 }
             }
         }
