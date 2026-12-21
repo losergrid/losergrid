@@ -13,6 +13,7 @@ import io.nats.client.Message;
 import io.nats.client.Nats;
 import io.nats.client.PullSubscribeOptions;
 import io.nats.client.api.ConsumerConfiguration;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,11 +26,14 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.apache.solr.client.solrj.SolrClient;
 import org.apache.solr.client.solrj.SolrQuery;
+import org.apache.solr.client.solrj.SolrRequest;
+import org.apache.solr.client.solrj.SolrServerException;
 import org.apache.solr.client.solrj.impl.HttpJdkSolrClient;
 import org.apache.solr.client.solrj.request.CollectionAdminRequest;
 import org.apache.solr.client.solrj.response.QueryResponse;
 import org.apache.solr.common.SolrDocument;
 import org.apache.solr.common.SolrInputDocument;
+import org.apache.solr.common.util.NamedList;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -154,6 +158,66 @@ class IndexerPipelineIT {
         if (session != null) {
             session.close();
         }
+    }
+
+    private static IndexDocument item(UUID appId, UUID id, long version) {
+        Instant now = Instant.now();
+        return new IndexDocument(appId, "items", id, "item", version, now, now, Map.of(), List.of(), List.of());
+    }
+
+    private static List<Object> visibleVersions(IndexDocument doc) throws Exception {
+        SolrQuery query = new SolrQuery("id:\"" + SolrDocumentIds.of(doc.id()) + "\"").setFields("version_l");
+        return solrClient.query(SOLR_COLLECTION, query).getResults().stream()
+                .map(hit -> hit.getFieldValue("version_l")).toList();
+    }
+
+    @Test
+    void rejectsStaleWriteBeforeCommitAndWaitsForSearchVisibility() throws Exception {
+        var writer = searchBackend.indexer();
+        IndexDocument newer = item(UUID.randomUUID(), UUID.randomUUID(), 2);
+        IndexDocument older = item(newer.appId(), newer.entityId(), 1);
+        writer.upsertBatch(List.of(newer), false);
+        assertThat(writer.upsertBatch(List.of(older), false)).isEqualTo(new IndexBatchResult(0, 0, 1));
+        writer.commit();
+        assertThat(visibleVersions(newer)).containsExactly(2L);
+
+        IndexDocument latest = item(newer.appId(), newer.entityId(), 3);
+        writer.upsertBatch(List.of(latest), true);
+        assertThat(visibleVersions(latest)).containsExactly(3L);
+        writer.deleteBatch(List.of(latest.id()), true);
+        assertThat(visibleVersions(latest)).isEmpty();
+    }
+
+    @Test
+    void retriesPartialBatchWhenAnotherWriterWinsAfterLookup() throws Exception {
+        UUID app = UUID.randomUUID();
+        IndexDocument first = item(app, UUID.randomUUID(), 1);
+        IndexDocument older = item(app, UUID.randomUUID(), 1);
+        IndexDocument newer = item(app, older.entityId(), 2);
+        // Insert a competing write after the first lookup and before the batch reaches Solr.
+        SolrClient racingClient = new SolrClient() {
+            private boolean injected;
+
+            @Override
+            public NamedList<Object> request(SolrRequest<?> request, String collection)
+                    throws SolrServerException, IOException {
+                var response = solrClient.request(request, collection);
+                if (!injected) {
+                    injected = true;
+                    searchBackend.indexer().upsertBatch(List.of(newer), false);
+                }
+                return response;
+            }
+
+            @Override
+            public void close() {
+                // The fixture owns the delegate.
+            }
+        };
+        var writer = new SolrSearchBackend(racingClient, SOLR_COLLECTION).indexer();
+        assertThat(writer.upsertBatch(List.of(first, older), true)).isEqualTo(new IndexBatchResult(1, 0, 1));
+        assertThat(visibleVersions(first)).containsExactly(1L);
+        assertThat(visibleVersions(newer)).containsExactly(2L);
     }
 
     @Test

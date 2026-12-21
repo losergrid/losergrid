@@ -4,11 +4,11 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.apache.solr.client.solrj.SolrClient;
 import org.apache.solr.client.solrj.SolrQuery;
 import org.apache.solr.client.solrj.SolrRequest;
@@ -16,6 +16,7 @@ import org.apache.solr.client.solrj.SolrServerException;
 import org.apache.solr.client.solrj.response.QueryResponse;
 import org.apache.solr.client.solrj.util.ClientUtils;
 import org.apache.solr.common.SolrDocument;
+import org.apache.solr.common.SolrException;
 import org.apache.solr.common.SolrInputDocument;
 import org.losergrid.search.IndexBatchResult;
 import org.losergrid.search.IndexDocument;
@@ -26,6 +27,8 @@ import org.losergrid.search.SearchIndexer;
  * Apache Solr 9 implementation of {@link SearchIndexer} with POST-based batch version guards.
  */
 public final class SolrSearchIndexer implements SearchIndexer {
+
+    private static final int MAX_CONFLICT_RETRIES = 3;
 
     private final SolrClient solr;
     private final String collection;
@@ -42,41 +45,46 @@ public final class SolrSearchIndexer implements SearchIndexer {
             return new IndexBatchResult(0, 0, 0);
         }
 
-        List<SolrInputDocument> solrDocs = new ArrayList<>(docs.size());
+        // One conditional write per ID. Equal versions can carry refreshed graph edges.
+        Map<String, IndexDocument> latest = new LinkedHashMap<>();
         for (IndexDocument doc : docs) {
-            solrDocs.add(docBuilder.build(doc));
+            latest.merge(SolrDocumentIds.of(doc.id()), doc,
+                    (prev, next) -> next.version() >= prev.version() ? next : prev);
         }
 
-        Map<String, Long> existingVersions = fetchExistingVersions(solrDocs);
-        List<SolrInputDocument> accepted = new ArrayList<>(solrDocs.size());
-        int skippedStale = 0;
-
-        for (SolrInputDocument doc : solrDocs) {
-            String id = String.valueOf(doc.getFieldValue("id"));
-            Object incomingObj = doc.getFieldValue("version_l");
-            long incomingVersion = (incomingObj instanceof Number n) ? n.longValue() : 0L;
-            Long existingVersion = existingVersions.get(id);
-            if (existingVersion != null && existingVersion > incomingVersion) {
-                skippedStale++;
-            } else {
-                accepted.add(doc);
-            }
-        }
-
-        try {
-            if (!accepted.isEmpty()) {
-                solr.add(collection, accepted);
-                if (sync) {
-                    solr.commit(collection, false, false, true);
+        for (int attempt = 0; ; attempt++) {
+            Map<String, Version> versions = fetchExistingVersions(latest.keySet());
+            List<SolrInputDocument> accepted = new ArrayList<>(latest.size());
+            latest.forEach((id, doc) -> {
+                Version current = versions.get(id);
+                if (current == null || current.entity() <= doc.version()) {
+                    SolrInputDocument update = docBuilder.build(doc);
+                    // Solr checks this on the leader. -1 requires the ID to still be absent.
+                    update.setField("_version_", current == null ? -1L : current.solr());
+                    accepted.add(update);
                 }
-            }
-        } catch (SolrServerException e) {
-            throw new IllegalStateException("Solr upsert failed", e);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Solr upsert failed", e);
-        }
+            });
 
-        return new IndexBatchResult(accepted.size(), 0, skippedStale);
+            try {
+                if (!accepted.isEmpty()) {
+                    solr.add(collection, accepted);
+                }
+            } catch (SolrException e) {
+                if (e.code() != 409 || attempt >= MAX_CONFLICT_RETRIES) {
+                    throw e;
+                }
+                // A prefix may already have succeeded. Recheck the batch against current versions.
+                continue;
+            } catch (SolrServerException e) {
+                throw new IllegalStateException("Solr upsert failed", e);
+            } catch (IOException e) {
+                throw new UncheckedIOException("Solr upsert failed", e);
+            }
+            if (sync && !accepted.isEmpty()) {
+                commit();
+            }
+            return new IndexBatchResult(accepted.size(), 0, docs.size() - accepted.size());
+        }
     }
 
     @Override
@@ -107,7 +115,7 @@ public final class SolrSearchIndexer implements SearchIndexer {
         try {
             solr.deleteById(collection, solrIds);
             if (sync) {
-                solr.commit(collection, false, false, true);
+                commit();
             }
             return solrIds.size();
         } catch (SolrServerException e) {
@@ -132,7 +140,7 @@ public final class SolrSearchIndexer implements SearchIndexer {
     @Override
     public void commit() {
         try {
-            solr.commit(collection, false, false, true);
+            solr.commit(collection, false, true, true);
         } catch (SolrServerException e) {
             throw new IllegalStateException("Solr commit failed", e);
         } catch (IOException e) {
@@ -140,24 +148,23 @@ public final class SolrSearchIndexer implements SearchIndexer {
         }
     }
 
-    private Map<String, Long> fetchExistingVersions(List<SolrInputDocument> docs) {
-        String idClause = docs.stream()
-                .map(d -> ClientUtils.escapeQueryChars(String.valueOf(d.getFieldValue("id"))))
-                .collect(Collectors.joining(" OR ", "id:(", ")"));
+    private record Version(long entity, long solr) {
+    }
 
-        SolrQuery query = new SolrQuery(idClause)
-                .setFields("id", "version_l")
-                .setRows(docs.size());
+    private Map<String, Version> fetchExistingVersions(Iterable<String> ids) {
+        // RealTime Get includes uncommitted writes. POST keeps large ID lists out of the URL.
+        SolrQuery query = new SolrQuery().setFields("id", "version_l", "_version_");
+        query.setRequestHandler("/get");
+        query.set("ids", String.join(",", ids));
 
         try {
             QueryResponse resp = solr.query(collection, query, SolrRequest.METHOD.POST);
-            Map<String, Long> versions = new HashMap<>(resp.getResults().size());
+            Map<String, Version> versions = new HashMap<>();
             for (SolrDocument doc : resp.getResults()) {
-                Object id = doc.getFieldValue("id");
-                Object ver = doc.getFieldValue("version_l");
-                if (id != null && ver instanceof Number n) {
-                    versions.put(id.toString(), n.longValue());
-                }
+                Number entity = (Number) doc.getFieldValue("version_l");
+                Number solrVersion = (Number) doc.getFieldValue("_version_");
+                versions.put((String) doc.getFieldValue("id"),
+                        new Version(entity.longValue(), solrVersion.longValue()));
             }
             return versions;
         } catch (SolrServerException e) {
