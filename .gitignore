@@ -32,6 +32,10 @@ dist/
 # Local agent worktrees / state
 .claude/
 
+# Local Wrangler account cache and generated reports, logs and media
+/.wrangler/
+/output/
+
 # Performance harness output
 perf/results/
 perf/terraform/.terraform/

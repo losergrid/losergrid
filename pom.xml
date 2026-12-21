@@ -46,6 +46,7 @@
 
     <!-- Plugins -->
     <compiler-plugin.version>3.14.1</compiler-plugin.version>
+    <jar-plugin.version>3.5.1</jar-plugin.version>
     <surefire-plugin.version>3.5.4</surefire-plugin.version>
     <failsafe-plugin.version>3.5.4</failsafe-plugin.version>
   </properties>
@@ -76,6 +77,12 @@
         <groupId>org.losergrid</groupId>
         <artifactId>losergrid-search-spi</artifactId>
         <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.losergrid</groupId>
+        <artifactId>losergrid-search-spi</artifactId>
+        <version>${project.version}</version>
+        <type>test-jar</type>
       </dependency>
       <dependency>
         <groupId>org.losergrid</groupId>
@@ -157,6 +164,11 @@
           <configuration>
             <parameters>true</parameters>
           </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-jar-plugin</artifactId>
+          <version>${jar-plugin.version}</version>
         </plugin>
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
