@@ -25,6 +25,7 @@ import org.losergrid.indexer.NatsStreams;
 import org.losergrid.indexer.Telemetry;
 import org.losergrid.search.ReindexResult;
 import org.losergrid.search.SearchBackend;
+import org.losergrid.search.opensearch.OpenSearchSearchBackend;
 import org.losergrid.search.solr.SolrSearchBackend;
 
 /**
@@ -39,6 +40,7 @@ public class IndexingPipeline {
     private final CqlStorage storage;
     private final SearchConfig searchConfig;
     private final SolrConfig solrConfig;
+    private final OpenSearchConfig openSearchConfig;
     private final NatsConfig natsConfig;
     private final ObjectMapper objectMapper;
     private final Telemetry telemetry;
@@ -55,6 +57,7 @@ public class IndexingPipeline {
             CqlStorage storage,
             SearchConfig searchConfig,
             SolrConfig solrConfig,
+            OpenSearchConfig openSearchConfig,
             NatsConfig natsConfig,
             ObjectMapper objectMapper,
             Telemetry telemetry) {
@@ -62,6 +65,7 @@ public class IndexingPipeline {
         this.storage = storage;
         this.searchConfig = searchConfig;
         this.solrConfig = solrConfig;
+        this.openSearchConfig = openSearchConfig;
         this.natsConfig = natsConfig;
         this.objectMapper = objectMapper;
     }
@@ -108,6 +112,9 @@ public class IndexingPipeline {
         if (SolrSearchBackend.BACKEND_NAME.equals(backend)) {
             return solrConfig.enabled();
         }
+        if (OpenSearchSearchBackend.BACKEND_NAME.equals(backend)) {
+            return openSearchConfig.enabled();
+        }
         return true;
     }
 
@@ -116,6 +123,14 @@ public class IndexingPipeline {
         return switch (backend) {
             case SolrSearchBackend.BACKEND_NAME ->
                     SolrSearchBackend.connect(solrConfig.url(), solrConfig.collection());
+            case OpenSearchSearchBackend.BACKEND_NAME ->
+                    OpenSearchSearchBackend.connect(
+                            openSearchConfig.url(),
+                            openSearchConfig.index(),
+                            openSearchConfig.username().orElse(null),
+                            openSearchConfig.password().orElse(null),
+                            openSearchConfig.pitKeepAlive(),
+                            objectMapper);
             default -> throw new IllegalStateException("Unsupported losergrid.search.backend: " + backend);
         };
     }

@@ -17,6 +17,7 @@
     <module>losergrid-ql</module>
     <module>losergrid-search-spi</module>
     <module>losergrid-search-solr</module>
+    <module>losergrid-search-opensearch</module>
     <module>losergrid-storage-cql</module>
     <module>losergrid-indexer</module>
     <module>losergrid-api</module>
@@ -87,6 +88,11 @@
       <dependency>
         <groupId>org.losergrid</groupId>
         <artifactId>losergrid-search-solr</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.losergrid</groupId>
+        <artifactId>losergrid-search-opensearch</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>
