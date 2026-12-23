@@ -33,6 +33,10 @@
     </dependency>
     <dependency>
       <groupId>org.losergrid</groupId>
+      <artifactId>losergrid-search-opensearch</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.losergrid</groupId>
       <artifactId>losergrid-storage-cql</artifactId>
     </dependency>
     <dependency>
