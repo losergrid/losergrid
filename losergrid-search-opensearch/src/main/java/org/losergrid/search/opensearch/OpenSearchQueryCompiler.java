@@ -289,6 +289,7 @@ public final class OpenSearchQueryCompiler {
         ObjectNode node = mapper.createObjectNode();
         ObjectNode geo = node.putObject("geo_distance");
         geo.put("distance", within.distanceMeters() + "m");
+        geo.put("ignore_unmapped", true);
         ObjectNode pt = geo.putObject(geoField);
         pt.put("lat", within.latitude());
         pt.put("lon", within.longitude());

@@ -1,11 +1,13 @@
-# LoserGrid local development stack.
+# LoserGrid local development stack (OpenSearch default).
 #
 #   docker compose up --build       # everything, including the API and Admin Portal
-#   docker compose up -d cassandra solr solr-init nats rustfs rustfs-init
+#   docker compose up -d cassandra opensearch nats rustfs rustfs-init
 #                                   # backing services only (run the API from Maven)
+#   docker compose -f docker-compose.yml -f docker-compose.solr.yml up --build
+#                                   # optional Apache Solr 9 search backend
 #   docker compose down -v          # stop and wipe all data
 #
-# Ports: API + portal 8080 (/portal), Cassandra 9042, Solr 8983, NATS 4222 (monitor 8222),
+# Ports: API + portal 8080 (/portal), Cassandra 9042, OpenSearch 9200, NATS 4222 (monitor 8222),
 #        RustFS 9000 (console 9001)
 
 name: losergrid
@@ -31,33 +33,23 @@ services:
       retries: 30
       start_period: 40s
 
-  solr:
-    image: solr:9
+  opensearch:
+    image: opensearchproject/opensearch:2.19.1
     restart: unless-stopped
     ports:
-      - "8983:8983"
+      - "9200:9200"
     environment:
-      SOLR_MODE: solrcloud      # embedded ZooKeeper on 9983 for local dev
-      SOLR_HEAP: 1g
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
     volumes:
-      - solr-data:/var/solr
+      - opensearch-data:/usr/share/opensearch/data
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8983/solr/admin/info/system > /dev/null"]
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health > /dev/null"]
       interval: 5s
       timeout: 5s
       retries: 30
-      start_period: 15s
-
-  # One-shot: upload the LoserGrid configset and create the shared collection.
-  solr-init:
-    image: solr:9
-    depends_on:
-      solr:
-        condition: service_healthy
-    volumes:
-      - ./solr:/opt/losergrid-solr:ro
-    entrypoint: ["bash", "/opt/losergrid-solr/init-collection.sh"]
-    restart: "no"
+      start_period: 20s
 
   nats:
     image: nats:2-alpine
@@ -107,15 +99,16 @@ services:
     depends_on:
       cassandra:
         condition: service_healthy
-      solr-init:
-        condition: service_completed_successfully
+      opensearch:
+        condition: service_healthy
       nats:
         condition: service_started
       rustfs:
         condition: service_started
     environment:
       LOSERGRID_CASSANDRA_CONTACT_POINTS: cassandra:9042
-      LOSERGRID_SOLR_URL: http://solr:8983/solr
+      LOSERGRID_SEARCH_BACKEND: ${LOSERGRID_SEARCH_BACKEND:-opensearch}
+      LOSERGRID_OPENSEARCH_URL: http://opensearch:9200
       LOSERGRID_NATS_URL: nats://nats:4222
       LOSERGRID_S3_ENDPOINT: http://rustfs:9000
       LOSERGRID_S3_ACCESS_KEY: losergrid
@@ -135,6 +128,6 @@ services:
 
 volumes:
   cassandra-data:
-  solr-data:
+  opensearch-data:
   nats-data:
   rustfs-data:

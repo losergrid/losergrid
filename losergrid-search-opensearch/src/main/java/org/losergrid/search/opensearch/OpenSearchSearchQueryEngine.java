@@ -27,15 +27,14 @@ import org.losergrid.search.SearchQueryEngine;
 public final class OpenSearchSearchQueryEngine implements SearchQueryEngine {
 
     private final OpenSearchHttpClient client;
-    private final String encodedIndex;
+    private final String indexPrefix;
     private final String pitKeepAlive;
     private final OpenSearchQueryCompiler compiler;
 
-    OpenSearchSearchQueryEngine(OpenSearchHttpClient client, String indexName, Duration pitKeepAlive) {
+    OpenSearchSearchQueryEngine(OpenSearchHttpClient client, String indexPrefix, Duration pitKeepAlive) {
         this.client = Objects.requireNonNull(client, "client");
-        Objects.requireNonNull(indexName, "indexName");
+        this.indexPrefix = OpenSearchDocumentIds.normalizePrefix(indexPrefix);
         Objects.requireNonNull(pitKeepAlive, "pitKeepAlive");
-        this.encodedIndex = URLEncoder.encode(indexName, StandardCharsets.UTF_8);
         this.pitKeepAlive = Math.max(1L, pitKeepAlive.toSeconds()) + "s";
         this.compiler = new OpenSearchQueryCompiler(client.mapper());
     }
@@ -53,7 +52,10 @@ public final class OpenSearchSearchQueryEngine implements SearchQueryEngine {
         ArrayNode searchAfter = null;
         boolean openedNewPit = cursor == null || cursor.isBlank();
         if (openedNewPit) {
-            pitId = openPit();
+            pitId = openPit(OpenSearchDocumentIds.indexName(indexPrefix, scope.appId()));
+            if (pitId == null) {
+                return SearchPage.verified(List.of(), null);
+            }
         } else {
             DecodedCursor decoded = decodeCursor(cursor);
             pitId = decoded.pitId();
@@ -114,9 +116,14 @@ public final class OpenSearchSearchQueryEngine implements SearchQueryEngine {
         return SearchPage.verified(refs, null);
     }
 
-    private String openPit() {
+    private String openPit(String appIndex) {
+        String encodedAppIndex = URLEncoder.encode(appIndex, StandardCharsets.UTF_8);
         OpenSearchHttpClient.HttpResult resp = client.postJson(
-                "/" + encodedIndex + "/_search/point_in_time?keep_alive=" + pitKeepAlive, null);
+                "/" + encodedAppIndex + "/_search/point_in_time?keep_alive=" + pitKeepAlive, null);
+        if (resp.statusCode() == 404 && resp.body() != null
+                && resp.body().contains("index_not_found_exception")) {
+            return null;
+        }
         if (!resp.is2xx()) {
             throw new IllegalStateException("Failed to open OpenSearch PIT: HTTP "
                     + resp.statusCode() + " " + resp.body());

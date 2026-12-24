@@ -7,13 +7,14 @@ run against Losergrid or any other Usergrid-compatible server.
 
 `./mvnw verify` runs it after `losergrid-api` is packaged. The suite then:
 
-1. Starts Cassandra 5, SolrCloud 9 (with the Losergrid configset), NATS JetStream and RustFS with
-   Testcontainers.
+1. Starts Cassandra 5, OpenSearch 2 (default; pass `-Psolr-tck` for SolrCloud 9 with the Losergrid
+   configset), NATS JetStream and RustFS with Testcontainers.
 2. Launches `losergrid-api/target/quarkus-app/quarkus-run.jar` with its production config
    (auth enabled), pointed at those containers. Server output goes to `target/tck-server.log`.
 3. Runs every `*TckIT` class against it, then stops everything.
 
-To run only the TCK: `./mvnw -pl losergrid-tck -am verify`.
+To run only the TCK: `./mvnw -pl losergrid-tck -am verify` (OpenSearch) or
+`./mvnw -Psolr-tck -pl losergrid-tck -am verify` (Solr 9).
 
 To target a server that is already running:
 
@@ -33,7 +34,7 @@ The server needs a system administrator, because every suite creates its own org
 | `ManagementTckIT` | `/status`, organizations, applications, org admins, `/management/token` grants, org client credentials |
 | `EntityCrudTckIT` | Response envelope, CRUD by UUID and name, PUT merge, unique keys, batch POST, cursor paging |
 | `GraphTckIT` | Connections, `/connecting`, disconnect, cascade cleanup on delete |
-| `QueryTckIT` | Async Solr indexing, `ql` operators, full text, geo, sort, cursors, `ql` over connections |
+| `QueryTckIT` | Async search indexing, `ql` operators, full text, geo, sort, cursors, `ql` over connections |
 | `AuthRbacTckIT` | Built-in roles, `guest` enforcement, `/users/${user}` isolation, no self-escalation, groups, per-user grants, app clients, refresh and revoke |
 | `SessionInvalidationTckIT` | Old access and refresh tokens fail after an admin password change or reset, an app-user password change (endpoint and entity update), user deletion and `revoketokens`; a fresh login works |
 | `AssetTckIT` | Binary PUT/GET round trip through S3 with `file-metadata` |

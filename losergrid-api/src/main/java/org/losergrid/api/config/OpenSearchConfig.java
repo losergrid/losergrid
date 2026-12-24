@@ -23,4 +23,7 @@ public interface OpenSearchConfig {
 
     @WithDefault("PT5M")
     Duration pitKeepAlive();
+
+    @WithDefault("1000")
+    int maxFieldsPerApp();
 }

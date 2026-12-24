@@ -5,17 +5,68 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Idempotently creates the Losergrid OpenSearch index with explicit system fields and dynamic
- * templates aligned with {@link org.losergrid.core.index.IndexFieldType}.
+ * Idempotently creates per-application Losergrid OpenSearch indices with explicit mapping capacity
+ * limits, system fields, and dynamic templates aligned with
+ * {@link org.losergrid.core.index.IndexFieldType}.
  */
 final class OpenSearchIndexInitializer {
 
-    private OpenSearchIndexInitializer() {
+    static final int DEFAULT_MAX_FIELDS_PER_APP = 1000;
+    static final int MIN_MAX_FIELDS_PER_APP = 100;
+
+    private final OpenSearchHttpClient client;
+    private final String indexPrefix;
+    private final int maxFieldsPerApp;
+    private final Set<UUID> ensuredApps = ConcurrentHashMap.newKeySet();
+
+    OpenSearchIndexInitializer(OpenSearchHttpClient client, String indexPrefix, int maxFieldsPerApp) {
+        this.client = Objects.requireNonNull(client, "client");
+        this.indexPrefix = OpenSearchDocumentIds.normalizePrefix(indexPrefix);
+        if (maxFieldsPerApp < MIN_MAX_FIELDS_PER_APP) {
+            throw new IllegalArgumentException(
+                    "maxFieldsPerApp must be >= " + MIN_MAX_FIELDS_PER_APP + ", got " + maxFieldsPerApp);
+        }
+        this.maxFieldsPerApp = maxFieldsPerApp;
     }
 
-    static void ensureIndex(OpenSearchHttpClient client, String indexName) {
+    static void verifyConnectivity(OpenSearchHttpClient client) {
+        OpenSearchHttpClient.HttpResult resp = client.get("/_cluster/health");
+        if (!resp.is2xx()) {
+            throw new IllegalStateException("Failed connecting to OpenSearch cluster: HTTP "
+                    + resp.statusCode() + " " + resp.body());
+        }
+    }
+
+    String indexPrefix() {
+        return indexPrefix;
+    }
+
+    String indexName(UUID appId) {
+        return OpenSearchDocumentIds.indexName(indexPrefix, appId);
+    }
+
+    void ensureAppIndex(UUID appId) {
+        Objects.requireNonNull(appId, "appId");
+        if (ensuredApps.contains(appId)) {
+            return;
+        }
+        ensureIndex(client, indexName(appId), maxFieldsPerApp);
+        ensuredApps.add(appId);
+    }
+
+    void evictApp(UUID appId) {
+        if (appId != null) {
+            ensuredApps.remove(appId);
+        }
+    }
+
+    static void ensureIndex(OpenSearchHttpClient client, String indexName, int maxFields) {
         String encoded = URLEncoder.encode(indexName, StandardCharsets.UTF_8);
         OpenSearchHttpClient.HttpResult head = client.head("/" + encoded);
         if (head.statusCode() == 200) {
@@ -26,7 +77,7 @@ final class OpenSearchIndexInitializer {
                     + "': HTTP " + head.statusCode() + " " + head.body());
         }
 
-        ObjectNode definition = buildIndexDefinition(client.mapper());
+        ObjectNode definition = buildIndexDefinition(client.mapper(), maxFields);
         OpenSearchHttpClient.HttpResult created = client.putJson("/" + encoded, definition);
         if (created.is2xx()) {
             return;
@@ -40,12 +91,13 @@ final class OpenSearchIndexInitializer {
                 + "': HTTP " + created.statusCode() + " " + created.body());
     }
 
-    static ObjectNode buildIndexDefinition(ObjectMapper mapper) {
+    static ObjectNode buildIndexDefinition(ObjectMapper mapper, int maxFields) {
         ObjectNode root = mapper.createObjectNode();
 
         ObjectNode settings = root.putObject("settings");
         settings.put("number_of_shards", 1);
         settings.put("number_of_replicas", 0);
+        settings.put("index.mapping.total_fields.limit", maxFields);
 
         ObjectNode mappings = root.putObject("mappings");
         ArrayNode templates = mappings.putArray("dynamic_templates");
