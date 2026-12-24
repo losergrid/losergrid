@@ -9,6 +9,6 @@ public interface SearchConfig {
     @WithDefault("true")
     boolean enabled();
 
-    @WithDefault("solr")
+    @WithDefault("opensearch")
     String backend();
 }

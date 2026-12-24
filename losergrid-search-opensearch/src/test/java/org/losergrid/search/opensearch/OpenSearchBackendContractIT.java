@@ -137,4 +137,99 @@ class OpenSearchBackendContractIT extends AbstractSearchBackendContractIT {
         assertThat(updated.skippedStale()).isZero();
         assertThat(queryIds("title = 'dune messiah'", scope)).containsExactly(entityId);
     }
+
+    @Test
+    void deleteAppRemovesUnrefreshedPendingWrites() {
+        UUID appA = UUID.randomUUID();
+        UUID appB = UUID.randomUUID();
+        QueryScope scopeA = QueryScope.collection(appA, "items");
+        QueryScope scopeB = QueryScope.collection(appB, "items");
+
+        IndexDocument seedA = doc(appA, "items", "item", UUID.randomUUID(), 1L,
+                MAPPER.createObjectNode().put("title", "seeded"));
+        IndexDocument docB = doc(appB, "items", "item", UUID.randomUUID(), 1L,
+                MAPPER.createObjectNode().put("title", "untouched"));
+        backend.indexer().upsertBatch(List.of(seedA, docB), true);
+
+        // Disable automatic refresh on appA's index to make the pre-refresh window deterministic.
+        String url = "http://" + opensearchContainer.getHost() + ":" + opensearchContainer.getMappedPort(9200);
+        String appAIndex = OpenSearchDocumentIds.indexName(INDEX, appA);
+        try (OpenSearchHttpClient client = new OpenSearchHttpClient(url, null, null, MAPPER)) {
+            var settings = MAPPER.createObjectNode();
+            settings.putObject("index").put("refresh_interval", "-1");
+            assertThat(client.putJson("/" + appAIndex + "/_settings", settings).is2xx()).isTrue();
+        }
+
+        IndexDocument pendingA = doc(appA, "items", "item", UUID.randomUUID(), 1L,
+                MAPPER.createObjectNode().put("title", "pending"));
+        assertThat(backend.indexer().upsertBatch(List.of(pendingA), false).upserted()).isEqualTo(1);
+
+        backend.indexer().deleteApp(appA);
+        backend.indexer().commit();
+
+        assertThat(queryIds("", scopeA)).isEmpty();
+        assertThat(queryIds("title = 'untouched'", scopeB)).containsExactly(docB.entityId());
+    }
+
+    @Test
+    void geoQueryOnAbsentFieldReturnsEmptyResult() {
+        // Existing app index without any geo_point field mapped yet
+        UUID existingApp = UUID.randomUUID();
+        QueryScope existingScope = QueryScope.collection(existingApp, "places");
+        IndexDocument noGeo = doc(existingApp, "places", "place", UUID.randomUUID(), 1L,
+                MAPPER.createObjectNode().put("name", "No Coordinates Yet"));
+        backend.indexer().upsertBatch(List.of(noGeo), true);
+        assertThat(queryIds("location within 5000 of 35.78, -78.64", existingScope)).isEmpty();
+
+        // Brand-new app with no index created yet
+        UUID freshApp = UUID.randomUUID();
+        assertThat(queryIds("location within 5000 of 35.78, -78.64",
+                QueryScope.collection(freshApp, "places"))).isEmpty();
+    }
+
+    @Test
+    void mappingLimitExhaustionIsIsolatedPerAppAndConfigurable() {
+        UUID appA = UUID.randomUUID();
+        UUID appB = UUID.randomUUID();
+
+        // Exhaust appA's default 1,000-field mapping cap using 5 docs x 200 distinct numeric fields.
+        for (int batch = 0; batch < 4; batch++) {
+            assertThat(backend.indexer().upsertBatch(
+                    List.of(wideNumericDoc(appA, batch, 200)), true).upserted()).isEqualTo(1);
+        }
+        assertThatThrownBy(() -> backend.indexer().upsertBatch(
+                List.of(wideNumericDoc(appA, 4, 200)), true))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Limit of total fields");
+
+        // Another tenant (appB) must still be able to create new dynamic fields and query cleanly.
+        IndexDocument docB = doc(appB, "items", "item", UUID.randomUUID(), 1L,
+                MAPPER.createObjectNode().put("brandNewField", "isolated"));
+        assertThat(backend.indexer().upsertBatch(List.of(docB), true).upserted()).isEqualTo(1);
+        assertThat(queryIds("brandNewField = 'isolated'", QueryScope.collection(appB, "items")))
+                .containsExactly(docB.entityId());
+
+        // Explicit maxFieldsPerApp configuration raises the per-app mapping capacity.
+        String url = "http://" + opensearchContainer.getHost() + ":" + opensearchContainer.getMappedPort(9200);
+        try (OpenSearchSearchBackend wideBackend = OpenSearchSearchBackend.connect(
+                url, "losergrid-wide", null, null, Duration.ofMinutes(5), 2000, MAPPER)) {
+            UUID appC = UUID.randomUUID();
+            IndexDocument fifth = null;
+            for (int batch = 0; batch < 5; batch++) {
+                fifth = wideNumericDoc(appC, batch, 200);
+                assertThat(wideBackend.indexer().upsertBatch(List.of(fifth), true).upserted()).isEqualTo(1);
+            }
+            var hits = wideBackend.queryEngine().execute(
+                    QlParser.parseAst("f_4_199 = 199"), QueryScope.collection(appC, "wide"), 10, null).hits();
+            assertThat(hits).extracting(ref -> ref.entityId()).containsExactly(fifth.entityId());
+        }
+    }
+
+    private static IndexDocument wideNumericDoc(UUID appId, int batch, int fieldCount) {
+        var props = MAPPER.createObjectNode();
+        for (int i = 0; i < fieldCount; i++) {
+            props.put("f_" + batch + "_" + i, i);
+        }
+        return doc(appId, "wide", "wide", UUID.randomUUID(), 1L, props);
+    }
 }

@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -25,14 +26,17 @@ import org.testcontainers.utility.MountableFile;
  *
  * <p>With {@code -Dlosergrid.tck.base-url=http://host:port} the suite targets that server and
  * logs in with {@code losergrid.tck.superuser} / {@code losergrid.tck.superuser-password}.
- * Otherwise it starts Cassandra 5, SolrCloud 9, NATS JetStream and RustFS in containers and
- * launches the packaged {@code losergrid-api} jar against them with its production config.
+ * Otherwise it starts Cassandra 5, the configured search backend ({@code opensearch} by default,
+ * or {@code solr} with {@code -Dlosergrid.tck.search-backend=solr} / {@code -Psolr-tck}), NATS
+ * JetStream and RustFS in containers and launches the packaged {@code losergrid-api} jar against
+ * them with its production config.
  */
 public final class LoserGridServer implements BeforeAllCallback, ExtensionContext.Store.CloseableResource {
 
     static final String SUPERUSER = System.getProperty("losergrid.tck.superuser", "superuser");
     static final String SUPERUSER_PASSWORD = System.getProperty("losergrid.tck.superuser-password", "tck-superuser-pw");
 
+    private static final String OPENSEARCH_IMAGE = "opensearchproject/opensearch:2.19.1";
     private static final String SOLR_COLLECTION = "losergrid";
     private static final String S3_KEY = "losergrid";
     private static final String S3_SECRET = "losergrid-tck-secret";
@@ -71,16 +75,37 @@ public final class LoserGridServer implements BeforeAllCallback, ExtensionContex
         if (!Files.isRegularFile(jar)) {
             throw new IllegalStateException("Server jar not found: " + jar + ". Run 'mvn package' first.");
         }
-        Path solrConf = Path.of(System.getProperty("losergrid.tck.solr-conf",
-                "../solr/configset/losergrid/conf")).toAbsolutePath().normalize();
+        String searchBackend = System.getProperty("losergrid.tck.search-backend", "opensearch")
+                .trim().toLowerCase(Locale.ROOT);
+        if (!"opensearch".equals(searchBackend) && !"solr".equals(searchBackend)) {
+            throw new IllegalArgumentException(
+                    "Unsupported losergrid.tck.search-backend: " + searchBackend + " (expected opensearch or solr)");
+        }
 
         CassandraContainer cassandra = new CassandraContainer("cassandra:5.0")
                 .withEnv("MAX_HEAP_SIZE", "512M")
                 .withEnv("HEAP_NEWSIZE", "128M")
                 .withStartupTimeout(Duration.ofMinutes(3));
-        SolrContainer solr = new SolrContainer("solr:9")
-                .withCopyFileToContainer(MountableFile.forHostPath(solrConf), "/opt/losergrid-solr/conf")
-                .withStartupTimeout(Duration.ofMinutes(3));
+        GenericContainer<?> opensearch = null;
+        SolrContainer solr = null;
+        GenericContainer<?> searchContainer;
+        if ("solr".equals(searchBackend)) {
+            Path solrConf = Path.of(System.getProperty("losergrid.tck.solr-conf",
+                    "../solr/configset/losergrid/conf")).toAbsolutePath().normalize();
+            solr = new SolrContainer("solr:9")
+                    .withCopyFileToContainer(MountableFile.forHostPath(solrConf), "/opt/losergrid-solr/conf")
+                    .withStartupTimeout(Duration.ofMinutes(3));
+            searchContainer = solr;
+        } else {
+            opensearch = new GenericContainer<>(OPENSEARCH_IMAGE)
+                    .withEnv("discovery.type", "single-node")
+                    .withEnv("DISABLE_SECURITY_PLUGIN", "true")
+                    .withEnv("OPENSEARCH_JAVA_OPTS", "-Xms512m -Xmx512m")
+                    .withExposedPorts(9200)
+                    .waitingFor(Wait.forHttp("/_cluster/health").forPort(9200).forStatusCode(200))
+                    .withStartupTimeout(Duration.ofMinutes(3));
+            searchContainer = opensearch;
+        }
         GenericContainer<?> nats = new GenericContainer<>("nats:2-alpine")
                 .withCommand("-js", "-m", "8222")
                 .withExposedPorts(4222, 8222)
@@ -95,23 +120,32 @@ public final class LoserGridServer implements BeforeAllCallback, ExtensionContex
                 .withExposedPorts(9000)
                 .waitingFor(Wait.forListeningPort())
                 .withStartupTimeout(Duration.ofMinutes(2));
-        containers.addAll(List.of(cassandra, solr, nats, rustfs));
+        containers.addAll(List.of(cassandra, searchContainer, nats, rustfs));
         containers.parallelStream().forEach(GenericContainer::start);
 
-        String solrUrl = "http://" + solr.getHost() + ":" + solr.getSolrPort() + "/solr";
-        var upconfig = solr.execInContainer("solr", "zk", "upconfig", "-n", SOLR_COLLECTION,
-                "-d", "/opt/losergrid-solr/conf", "-z", "localhost:9983");
-        if (upconfig.getExitCode() != 0) {
-            throw new IllegalStateException("solr zk upconfig failed: " + upconfig.getStderr());
-        }
         HttpClient http = HttpClient.newHttpClient();
-        HttpResponse<String> created = http.send(HttpRequest.newBuilder(URI.create(solrUrl
-                        + "/admin/collections?action=CREATE&name=" + SOLR_COLLECTION
-                        + "&collection.configName=" + SOLR_COLLECTION
-                        + "&numShards=1&replicationFactor=1&router.name=compositeId")).build(),
-                HttpResponse.BodyHandlers.ofString());
-        if (created.statusCode() != 200) {
-            throw new IllegalStateException("Solr collection create failed: " + created.body());
+        List<String> searchArgs = new ArrayList<>();
+        searchArgs.add("-Dlosergrid.search.backend=" + searchBackend);
+        if ("solr".equals(searchBackend)) {
+            String solrUrl = "http://" + solr.getHost() + ":" + solr.getSolrPort() + "/solr";
+            var upconfig = solr.execInContainer("solr", "zk", "upconfig", "-n", SOLR_COLLECTION,
+                    "-d", "/opt/losergrid-solr/conf", "-z", "localhost:9983");
+            if (upconfig.getExitCode() != 0) {
+                throw new IllegalStateException("solr zk upconfig failed: " + upconfig.getStderr());
+            }
+            HttpResponse<String> created = http.send(HttpRequest.newBuilder(URI.create(solrUrl
+                            + "/admin/collections?action=CREATE&name=" + SOLR_COLLECTION
+                            + "&collection.configName=" + SOLR_COLLECTION
+                            + "&numShards=1&replicationFactor=1&router.name=compositeId")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            if (created.statusCode() != 200) {
+                throw new IllegalStateException("Solr collection create failed: " + created.body());
+            }
+            searchArgs.add("-Dlosergrid.solr.url=" + solrUrl);
+            searchArgs.add("-Dlosergrid.solr.collection=" + SOLR_COLLECTION);
+        } else {
+            String openSearchUrl = "http://" + opensearch.getHost() + ":" + opensearch.getMappedPort(9200);
+            searchArgs.add("-Dlosergrid.opensearch.url=" + openSearchUrl);
         }
 
         int port = freePort();
@@ -123,8 +157,6 @@ public final class LoserGridServer implements BeforeAllCallback, ExtensionContex
                 "-Dlosergrid.cassandra.contact-points=" + addr.getHostString() + ":" + addr.getPort(),
                 "-Dlosergrid.cassandra.local-datacenter=" + cassandra.getLocalDatacenter(),
                 "-Dlosergrid.cassandra.keyspace=losergrid_tck",
-                "-Dlosergrid.solr.url=" + solrUrl,
-                "-Dlosergrid.solr.collection=" + SOLR_COLLECTION,
                 "-Dlosergrid.nats.url=nats://" + nats.getHost() + ":" + nats.getMappedPort(4222),
                 "-Dlosergrid.s3.endpoint=http://" + rustfs.getHost() + ":" + rustfs.getMappedPort(9000),
                 "-Dlosergrid.s3.bucket=losergrid-tck",
@@ -142,8 +174,9 @@ public final class LoserGridServer implements BeforeAllCallback, ExtensionContex
                 "-Dlosergrid.auth.rate-limit.ip.max-attempts=1000000",
                 "-Dlosergrid.auth.rate-limit.ip.max-failures=1000000",
                 "-Dlosergrid.auth.rate-limit.identity.max-attempts=1000000",
-                "-Dlosergrid.auth.rate-limit.identity.max-failures=5",
-                "-jar", jar.toString()));
+                "-Dlosergrid.auth.rate-limit.identity.max-failures=5"));
+        cmd.addAll(searchArgs);
+        cmd.addAll(List.of("-jar", jar.toString()));
         Path log = Path.of(System.getProperty("losergrid.tck.server-log", "target/tck-server.log"));
         Files.createDirectories(log.toAbsolutePath().getParent());
         server = new ProcessBuilder(cmd)

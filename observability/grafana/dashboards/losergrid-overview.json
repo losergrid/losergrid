@@ -226,7 +226,7 @@
           "legendFormat": "p99"
         }
       ],
-      "description": "Time from entity write (NATS publish) to Solr indexing."
+      "description": "Time from entity write (NATS publish) to search indexing."
     },
     {
       "id": 5,
@@ -340,7 +340,7 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "Solr query latency p50 / p99",
+      "title": "Search query latency p50 / p99",
       "gridPos": {
         "x": 0,
         "y": 24,
