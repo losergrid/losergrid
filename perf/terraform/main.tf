@@ -1,6 +1,6 @@
 # A throwaway Losergrid cluster for performance tests:
 #   cassandra-N   Apache Cassandra 5, one container per droplet, replication factor min(3, N)
-#   services      Solr 9 (SolrCloud, embedded ZooKeeper), NATS JetStream, RustFS
+#   services      OpenSearch 2.19 (single node), NATS JetStream, RustFS
 #   api-N         Losergrid API, built from git_ref on the droplet
 #   loadgen       k6 (perf/run.sh), Prometheus and Grafana
 # Only SSH from admin_cidrs is open to the internet; everything else talks over the VPC.

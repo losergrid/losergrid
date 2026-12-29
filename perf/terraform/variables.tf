@@ -62,7 +62,7 @@ variable "api_size" {
 }
 
 variable "services_size" {
-  description = "Droplet for Solr, NATS and RustFS."
+  description = "Droplet for OpenSearch, NATS and RustFS."
   type        = string
   default     = "s-4vcpu-8gb"
 }

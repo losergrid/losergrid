@@ -1,6 +1,5 @@
 #!/bin/bash
-# Solr (SolrCloud with embedded ZooKeeper, plus the Losergrid configset), NATS JetStream and
-# RustFS, started from the repository's own docker-compose.yml.
+# OpenSearch (single node), NATS JetStream and RustFS, started from the repository's own docker-compose.yml.
 set -euxo pipefail
 exec > /var/log/losergrid-perf.log 2>&1
 ${common}
@@ -8,8 +7,10 @@ ${common}
 git clone '${git_url}' /opt/losergrid
 cd /opt/losergrid
 git checkout '${git_ref}'
-# Give Solr more memory than the laptop default.
-sed -i 's/SOLR_HEAP: 1g/SOLR_HEAP: 3g/' docker-compose.yml
-docker compose up -d solr solr-init nats rustfs-init rustfs
+# OpenSearch memory-maps its index files; the kernel default is too low.
+sysctl -w vm.max_map_count=262144
+# Give OpenSearch more memory than the laptop default.
+sed -i 's/-Xms512m -Xmx512m/-Xms3g -Xmx3g/' docker-compose.yml
+docker compose up -d opensearch nats rustfs-init rustfs
 
 echo "services started" > /root/READY

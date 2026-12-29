@@ -144,7 +144,7 @@ export const OPS = {
         })
         ok(res, 'get')
     },
-    // A ql query answered by Solr, then hydrated from Cassandra.
+    // A ql query answered by the search backend, then hydrated from Cassandra.
     query(t, h) {
         const cuisine = CUISINES[pick(CUISINES.length, 1)]
         const stars = 1 + pick(5, 1)

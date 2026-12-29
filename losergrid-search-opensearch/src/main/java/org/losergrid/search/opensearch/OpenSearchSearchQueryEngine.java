@@ -49,22 +49,24 @@ public final class OpenSearchSearchQueryEngine implements SearchQueryEngine {
         }
 
         String pitId;
-        ArrayNode searchAfter = null;
+        ObjectNode requestBody;
         boolean openedNewPit = cursor == null || cursor.isBlank();
         if (openedNewPit) {
+            // Compile first: an invalid query must fail even if the app has no index yet.
+            requestBody = compiler.compile(ast, scope, limit + 1, null, null, null);
             pitId = openPit(OpenSearchDocumentIds.indexName(indexPrefix, scope.appId()));
             if (pitId == null) {
                 return SearchPage.verified(List.of(), null);
             }
+            OpenSearchQueryCompiler.attachPit(requestBody, pitId, pitKeepAlive);
         } else {
             DecodedCursor decoded = decodeCursor(cursor);
             pitId = decoded.pitId();
-            searchAfter = decoded.sortValues();
+            requestBody = compiler.compile(ast, scope, limit + 1, pitId, pitKeepAlive, decoded.sortValues());
         }
 
         OpenSearchHttpClient.HttpResult resp;
         try {
-            ObjectNode requestBody = compiler.compile(ast, scope, limit + 1, pitId, pitKeepAlive, searchAfter);
             resp = client.postJson("/_search", requestBody);
         } catch (RuntimeException e) {
             if (openedNewPit) {

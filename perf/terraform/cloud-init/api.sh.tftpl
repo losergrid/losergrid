@@ -18,9 +18,9 @@ cat > /root/jwt-public.pem <<'PEM'
 ${jwt_public}
 PEM
 
-# Wait for Cassandra and Solr.
+# Wait for Cassandra and OpenSearch.
 until nc -z '${split(":", split(",", cassandra)[0])[0]}' 9042; do sleep 10; done
-until curl -sf 'http://${services_ip}:8983/solr/admin/collections?action=LIST' | grep -q losergrid; do sleep 10; done
+until curl -sf 'http://${services_ip}:9200/_cluster/health' > /dev/null; do sleep 10; done
 
 docker run -d --name api --restart unless-stopped --network host \
   -e JAVA_OPTS="-XX:MaxRAMPercentage=70" \
@@ -28,7 +28,8 @@ docker run -d --name api --restart unless-stopped --network host \
   -e LOSERGRID_CASSANDRA_LOCAL_DATACENTER=dc1 \
   -e LOSERGRID_CASSANDRA_REPLICATION="${replication}" \
   -e LOSERGRID_CASSANDRA_MIGRATE_ON_STARTUP=${index == 0 ? "true" : "false"} \
-  -e LOSERGRID_SOLR_URL='http://${services_ip}:8983/solr' \
+  -e LOSERGRID_SEARCH_BACKEND=opensearch \
+  -e LOSERGRID_OPENSEARCH_URL='http://${services_ip}:9200' \
   -e LOSERGRID_NATS_URL='nats://${services_ip}:4222' \
   -e LOSERGRID_S3_ENDPOINT='http://${services_ip}:9000' \
   -e LOSERGRID_S3_ACCESS_KEY=losergrid \

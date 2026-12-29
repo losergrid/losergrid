@@ -26,7 +26,7 @@ Results go to `perf/results/` (ignored by git).
 - **Per-operation numbers.** Every request is tagged with its operation (`get`, `query`,
   `create`, …), so the report has p50/p90/p99/p99.9/max per operation.
 - **Server side from Prometheus.** For each run's measure window the report asks Prometheus for
-  CQL, Solr and NATS calls per API request, their p99 latencies, indexer lag and failures, and
+  CQL, search and NATS calls per API request, their p99 latencies, indexer lag and failures, and
   draws time series of request rate, HTTP p99, CQL p99 and indexer lag.
 - **Skewed keys.** Reads and updates pick entities with a power-law skew (`SKEW`, default 3:
   low-numbered entities are hot), like real traffic. `SKEW=1` is uniform.
@@ -36,7 +36,7 @@ Results go to `perf/results/` (ignored by git).
 | Operation | Request | Backend work |
 |---|---|---|
 | `get` | `GET /restaurants/{name}` | unique-key lookup + entity read |
-| `query` | `GET /restaurants?ql=select * where cuisine = … and stars >= … order by created desc` | Solr query + entity reads |
+| `query` | `GET /restaurants?ql=select * where cuisine = … and stars >= … order by created desc` | Search query + entity reads |
 | `create` | `POST /restaurants` (about 300-byte document, unique name) | LWT unique claim, entity row, membership, NATS event, indexing |
 | `update` | `PUT /restaurants/{name}` | read, merge, write, NATS event, indexing |
 | `connect` | `POST /users/{u}/likes/restaurants/{r}` | 4-row edge write |
@@ -76,7 +76,7 @@ Laptop numbers only show that the harness works: everything shares one machine.
 
 ## Run it on DigitalOcean
 
-The cluster: 3 Cassandra nodes (replication factor 3), 1 node for Solr, NATS and RustFS,
+The cluster: 3 Cassandra nodes (replication factor 3), 1 node for OpenSearch, NATS and RustFS,
 2 API nodes and a load generator, in a private VPC. Only SSH is open, and only from your
 address. With the default sizes it costs about $0.45 an hour, or about $290 a month if left running (droplets bill per second); check the
 current price list before you start, and destroy it when you are done.
@@ -127,7 +127,7 @@ measure k6, not Losergrid.
 | Question | Run |
 |---|---|
 | Where does it saturate? | `sweep` per mix; the report's latency-vs-throughput chart |
-| What does one API call cost Cassandra? | `opcost`: CQL, Solr and NATS calls per request, per operation |
+| What does one API call cost Cassandra? | `opcost`: CQL, search and NATS calls per request, per operation |
 | What does Losergrid add over raw Cassandra? | `baseline` + `opcost`: the overhead table |
 | Does it scale out? | Repeat a sweep with `cassandra_nodes = 6` (and more API nodes); compare peak throughput per node |
 | What happens when a node dies? | During a long `run`, `ssh` to a Cassandra node and `docker stop cassandra`, then start it again; note the times in `environment.md`. The time series show errors, p99 and indexer lag around the event |

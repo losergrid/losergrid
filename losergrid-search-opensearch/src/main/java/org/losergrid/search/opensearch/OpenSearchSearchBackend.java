@@ -68,6 +68,7 @@ public final class OpenSearchSearchBackend implements SearchBackend {
             OpenSearchIndexInitializer initializer =
                     new OpenSearchIndexInitializer(httpClient, normalizedPrefix, maxFieldsPerApp);
             OpenSearchIndexInitializer.verifyConnectivity(httpClient);
+            initializer.ensureIndexTemplate();
             return new OpenSearchSearchBackend(httpClient, initializer, keepAlive);
         } catch (RuntimeException e) {
             httpClient.close();

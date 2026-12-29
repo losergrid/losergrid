@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
@@ -172,6 +173,48 @@ class OpenSearchBackendContractIT extends AbstractSearchBackendContractIT {
     }
 
     @Test
+    void bulkWriteThatRecreatesDeletedIndexKeepsLosergridMappings() {
+        UUID appId = UUID.randomUUID();
+        QueryScope scope = QueryScope.collection(appId, "places");
+        IndexDocument place = doc(appId, "places", "place", UUID.randomUUID(), 1L,
+                locatedAt("Raleigh Times", 35.7776, -78.6390));
+        backend.indexer().upsertBatch(List.of(place), true);
+
+        // Drop the index behind the indexer's back, as deleteApp on another API node would. The
+        // indexer still has the app cached, so OpenSearch itself recreates the index.
+        String url = "http://" + opensearchContainer.getHost() + ":" + opensearchContainer.getMappedPort(9200);
+        try (OpenSearchHttpClient client = new OpenSearchHttpClient(url, null, null, MAPPER)) {
+            assertThat(client.deleteJson("/" + OpenSearchDocumentIds.indexName(INDEX, appId), null).is2xx()).isTrue();
+        }
+        assertThat(backend.indexer().upsertReindexBatch(List.of(place))).isEqualTo(1);
+        backend.indexer().commit();
+
+        assertThat(queryIds("name = 'raleigh times' order by name asc", scope)).containsExactly(place.entityId());
+        assertThat(queryIds("location within 5000 of 35.78, -78.64", scope)).containsExactly(place.entityId());
+    }
+
+    @Test
+    void raisedFieldLimitAppliesToExistingAppIndexAfterRestart() {
+        UUID appId = UUID.randomUUID();
+        for (int batch = 0; batch < 4; batch++) {
+            backend.indexer().upsertBatch(List.of(wideNumericDoc(appId, batch, 200)), true);
+        }
+        IndexDocument fifth = wideNumericDoc(appId, 4, 200);
+        assertThatThrownBy(() -> backend.indexer().upsertBatch(List.of(fifth), true))
+                .hasMessageContaining("Limit of total fields");
+
+        // A new backend instance with the same prefix and a higher limit stands in for a restart.
+        String url = "http://" + opensearchContainer.getHost() + ":" + opensearchContainer.getMappedPort(9200);
+        try (OpenSearchSearchBackend restarted = OpenSearchSearchBackend.connect(
+                url, INDEX, null, null, Duration.ofMinutes(5), 2000, MAPPER)) {
+            assertThat(restarted.indexer().upsertBatch(List.of(fifth), true).upserted()).isEqualTo(1);
+        } finally {
+            // The index template is shared by prefix: restore the default limit for the other tests.
+            OpenSearchSearchBackend.connect(url, INDEX).close();
+        }
+    }
+
+    @Test
     void geoQueryOnAbsentFieldReturnsEmptyResult() {
         // Existing app index without any geo_point field mapped yet
         UUID existingApp = UUID.randomUUID();
@@ -223,6 +266,12 @@ class OpenSearchBackendContractIT extends AbstractSearchBackendContractIT {
                     QlParser.parseAst("f_4_199 = 199"), QueryScope.collection(appC, "wide"), 10, null).hits();
             assertThat(hits).extracting(ref -> ref.entityId()).containsExactly(fifth.entityId());
         }
+    }
+
+    private static ObjectNode locatedAt(String name, double latitude, double longitude) {
+        ObjectNode props = MAPPER.createObjectNode().put("name", name);
+        props.putObject("location").put("latitude", latitude).put("longitude", longitude);
+        return props;
     }
 
     private static IndexDocument wideNumericDoc(UUID appId, int batch, int fieldCount) {
