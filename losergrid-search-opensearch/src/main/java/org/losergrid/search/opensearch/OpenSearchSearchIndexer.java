@@ -18,22 +18,23 @@ import org.losergrid.search.IndexDocumentId;
 import org.losergrid.search.SearchIndexer;
 
 /**
- * OpenSearch implementation of {@link SearchIndexer} with {@code _mget} version checks and
- * {@code if_seq_no}/{@code if_primary_term} optimistic concurrency control on {@code _bulk}.
+ * OpenSearch implementation of {@link SearchIndexer} with per-application indices, {@code _mget}
+ * version checks, and {@code if_seq_no}/{@code if_primary_term} optimistic concurrency control on
+ * {@code _bulk}.
  */
 public final class OpenSearchSearchIndexer implements SearchIndexer {
 
     private static final int MAX_CONFLICT_RETRIES = 3;
 
     private final OpenSearchHttpClient client;
-    private final String indexName;
-    private final String encodedIndex;
+    private final OpenSearchIndexInitializer indexInitializer;
+    private final String encodedIndexWildcard;
     private final OpenSearchDocumentBuilder docBuilder;
 
-    OpenSearchSearchIndexer(OpenSearchHttpClient client, String indexName) {
+    OpenSearchSearchIndexer(OpenSearchHttpClient client, OpenSearchIndexInitializer indexInitializer) {
         this.client = Objects.requireNonNull(client, "client");
-        this.indexName = Objects.requireNonNull(indexName, "indexName");
-        this.encodedIndex = URLEncoder.encode(indexName, StandardCharsets.UTF_8);
+        this.indexInitializer = Objects.requireNonNull(indexInitializer, "indexInitializer");
+        this.encodedIndexWildcard = URLEncoder.encode(indexInitializer.indexPrefix() + "-*", StandardCharsets.UTF_8);
         this.docBuilder = new OpenSearchDocumentBuilder(client.mapper());
     }
 
@@ -52,6 +53,7 @@ public final class OpenSearchSearchIndexer implements SearchIndexer {
         int totalUpserted = 0;
 
         for (int attempt = 0; !pending.isEmpty(); attempt++) {
+            ensureAppIndices(pending.values());
             Map<String, ExistingVersion> existing = fetchExistingVersions(pending);
             List<Map.Entry<String, IndexDocument>> accepted = new ArrayList<>(pending.size());
             StringBuilder ndjson = new StringBuilder(pending.size() * 256);
@@ -64,15 +66,16 @@ public final class OpenSearchSearchIndexer implements SearchIndexer {
                     continue;
                 }
 
+                String appIndex = indexInitializer.indexName(doc.appId());
                 ObjectNode meta = client.mapper().createObjectNode();
                 if (current == null) {
                     ObjectNode action = meta.putObject("create");
-                    action.put("_index", indexName);
+                    action.put("_index", appIndex);
                     action.put("_id", id);
                     action.put("routing", doc.appId().toString());
                 } else {
                     ObjectNode action = meta.putObject("index");
-                    action.put("_index", indexName);
+                    action.put("_index", appIndex);
                     action.put("_id", id);
                     action.put("routing", doc.appId().toString());
                     action.put("if_seq_no", current.seqNo());
@@ -131,6 +134,12 @@ public final class OpenSearchSearchIndexer implements SearchIndexer {
         return new IndexBatchResult(totalUpserted, 0, docs.size() - totalUpserted);
     }
 
+    private void ensureAppIndices(Iterable<IndexDocument> docs) {
+        for (IndexDocument doc : docs) {
+            indexInitializer.ensureAppIndex(doc.appId());
+        }
+    }
+
     private record ExistingVersion(long entityVersion, long seqNo, long primaryTerm) {
     }
 
@@ -138,13 +147,15 @@ public final class OpenSearchSearchIndexer implements SearchIndexer {
         ObjectNode request = client.mapper().createObjectNode();
         ArrayNode docsArray = request.putArray("docs");
         for (Map.Entry<String, IndexDocument> entry : batch.entrySet()) {
+            IndexDocument doc = entry.getValue();
             ObjectNode spec = docsArray.addObject();
+            spec.put("_index", indexInitializer.indexName(doc.appId()));
             spec.put("_id", entry.getKey());
-            spec.put("routing", entry.getValue().appId().toString());
+            spec.put("routing", doc.appId().toString());
         }
 
         OpenSearchHttpClient.HttpResult resp = client.postJson(
-                "/" + encodedIndex + "/_mget?_source_includes=version_l", request);
+                "/_mget?_source_includes=version_l", request);
         if (!resp.is2xx()) {
             throw new IllegalStateException("OpenSearch _mget version lookup failed: HTTP "
                     + resp.statusCode() + " " + resp.body());
@@ -159,6 +170,17 @@ public final class OpenSearchSearchIndexer implements SearchIndexer {
                 long seqNo = doc.path("_seq_no").asLong();
                 long primaryTerm = doc.path("_primary_term").asLong();
                 versions.put(id, new ExistingVersion(entityVersion, seqNo, primaryTerm));
+            } else if (doc.has("error")) {
+                String errorType = doc.path("error").path("type").asText("");
+                if ("index_not_found_exception".equals(errorType)) {
+                    IndexDocument missing = batch.get(doc.path("_id").asText());
+                    if (missing != null) {
+                        indexInitializer.evictApp(missing.appId());
+                        indexInitializer.ensureAppIndex(missing.appId());
+                    }
+                } else {
+                    throw new IllegalStateException("OpenSearch _mget item failed: " + doc);
+                }
             }
         }
         return versions;
@@ -169,12 +191,13 @@ public final class OpenSearchSearchIndexer implements SearchIndexer {
         if (docs == null || docs.isEmpty()) {
             return 0;
         }
+        ensureAppIndices(docs);
 
         StringBuilder ndjson = new StringBuilder(docs.size() * 256);
         for (IndexDocument doc : docs) {
             ObjectNode meta = client.mapper().createObjectNode();
             ObjectNode action = meta.putObject("index");
-            action.put("_index", indexName);
+            action.put("_index", indexInitializer.indexName(doc.appId()));
             action.put("_id", OpenSearchDocumentIds.of(doc.id()));
             action.put("routing", doc.appId().toString());
 
@@ -205,7 +228,7 @@ public final class OpenSearchSearchIndexer implements SearchIndexer {
         for (IndexDocumentId id : ids) {
             ObjectNode meta = client.mapper().createObjectNode();
             ObjectNode action = meta.putObject("delete");
-            action.put("_index", indexName);
+            action.put("_index", indexInitializer.indexName(id.appId()));
             action.put("_id", OpenSearchDocumentIds.of(id));
             action.put("routing", id.appId().toString());
             ndjson.append(client.toJson(meta)).append('\n');
@@ -233,12 +256,11 @@ public final class OpenSearchSearchIndexer implements SearchIndexer {
     @Override
     public void deleteApp(UUID appId) {
         Objects.requireNonNull(appId, "appId");
-        ObjectNode query = client.mapper().createObjectNode();
-        query.putObject("query").putObject("term").put("app_id_s", appId.toString());
-
-        OpenSearchHttpClient.HttpResult resp = client.postJson(
-                "/" + encodedIndex + "/_delete_by_query?conflicts=proceed&refresh=true", query);
-        if (!resp.is2xx()) {
+        indexInitializer.evictApp(appId);
+        String encodedAppIndex = URLEncoder.encode(indexInitializer.indexName(appId), StandardCharsets.UTF_8);
+        OpenSearchHttpClient.HttpResult resp = client.deleteJson("/" + encodedAppIndex, null);
+        indexInitializer.evictApp(appId);
+        if (!resp.is2xx() && resp.statusCode() != 404) {
             throw new IllegalStateException("OpenSearch deleteApp failed for app " + appId
                     + ": HTTP " + resp.statusCode() + " " + resp.body());
         }
@@ -246,8 +268,9 @@ public final class OpenSearchSearchIndexer implements SearchIndexer {
 
     @Override
     public void commit() {
-        OpenSearchHttpClient.HttpResult resp = client.postJson("/" + encodedIndex + "/_refresh", null);
-        if (!resp.is2xx()) {
+        OpenSearchHttpClient.HttpResult resp = client.postJson(
+                "/" + encodedIndexWildcard + "/_refresh?ignore_unavailable=true&allow_no_indices=true", null);
+        if (!resp.is2xx() && resp.statusCode() != 404) {
             throw new IllegalStateException("OpenSearch refresh failed: HTTP "
                     + resp.statusCode() + " " + resp.body());
         }

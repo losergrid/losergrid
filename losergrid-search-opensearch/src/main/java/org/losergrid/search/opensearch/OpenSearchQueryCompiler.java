@@ -66,11 +66,7 @@ public final class OpenSearchQueryCompiler {
         sourceFields.add("col_s");
 
         if (pitId != null && !pitId.isBlank()) {
-            ObjectNode pit = request.putObject("pit");
-            pit.put("id", pitId);
-            if (pitKeepAlive != null && !pitKeepAlive.isBlank()) {
-                pit.put("keep_alive", pitKeepAlive);
-            }
+            attachPit(request, pitId, pitKeepAlive);
         }
 
         ObjectNode bool = request.putObject("query").putObject("bool");
@@ -91,6 +87,14 @@ public final class OpenSearchQueryCompiler {
         }
 
         return request;
+    }
+
+    static void attachPit(ObjectNode request, String pitId, String pitKeepAlive) {
+        ObjectNode pit = request.putObject("pit");
+        pit.put("id", pitId);
+        if (pitKeepAlive != null && !pitKeepAlive.isBlank()) {
+            pit.put("keep_alive", pitKeepAlive);
+        }
     }
 
     private void injectScope(ArrayNode filters, QueryScope scope) {
@@ -289,6 +293,7 @@ public final class OpenSearchQueryCompiler {
         ObjectNode node = mapper.createObjectNode();
         ObjectNode geo = node.putObject("geo_distance");
         geo.put("distance", within.distanceMeters() + "m");
+        geo.put("ignore_unmapped", true);
         ObjectNode pt = geo.putObject(geoField);
         pt.put("lat", within.latitude());
         pt.put("lon", within.longitude());

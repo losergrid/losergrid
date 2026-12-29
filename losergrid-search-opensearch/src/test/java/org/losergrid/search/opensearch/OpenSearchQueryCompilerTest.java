@@ -40,6 +40,7 @@ class OpenSearchQueryCompilerTest {
                 QueryScope.collection(APP_ID, "restaurants"), 10);
         String geoJson = geo.path("query").path("bool").path("must").toString();
         assertThat(geoJson).contains("\"geo_distance\"").contains("\"distance\":\"5000.0m\"")
+                .contains("\"ignore_unmapped\":true")
                 .contains("\"p.location_p\"").contains("\"lat\":35.77").contains("\"lon\":-78.63");
 
         ObjectNode wild = compiler.compile("name contains 'Thai*'",

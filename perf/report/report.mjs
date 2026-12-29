@@ -379,7 +379,7 @@ function runSection(r) {
     if (r.server) {
         const s = r.server
         h += table(
-            ['CQL / req', 'Solr / req', 'NATS / req', 'CQL p50 ms', 'CQL p99 ms', 'Solr p99 ms', 'NATS p99 ms', 'Index lag p50 / p99 ms', 'Indexed docs', 'Index failures', '5xx'],
+            ['CQL / req', 'Search / req', 'NATS / req', 'CQL p50 ms', 'CQL p99 ms', 'Search p99 ms', 'NATS p99 ms', 'Index lag p50 / p99 ms', 'Indexed docs', 'Index failures', '5xx'],
             [[fmt(s.cqlPerReq, 2), fmt(s.solrPerReq, 2), fmt(s.natsPerReq, 2), fmt(s.cqlP50, 2), fmt(s.cqlP99, 2), fmt(s.solrP99), fmt(s.natsP99, 2), `${fmt(s.lagP50, 0)} / ${fmt(s.lagP99, 0)}`, fmt(s.indexed, 0), fmt(s.indexFailures, 0), fmt(s.http5xx, 0)]],
             'num',
         )
@@ -434,7 +434,7 @@ function opcostSection(runs) {
         })
     }
     h += `<div>${table(
-        ['Operation', 'p50 ms', 'p99 ms', 'CQL / req', 'Solr / req', 'NATS / req', 'Errors'],
+        ['Operation', 'p50 ms', 'p99 ms', 'CQL / req', 'Search / req', 'NATS / req', 'Errors'],
         rows.map(({ op, r }) => [op, fmt(r.all && r.all.med), fmt(r.all && r.all['p(99)']), fmt(r.server && r.server.cqlPerReq, 2), fmt(r.server && r.server.solrPerReq, 2), fmt(r.server && r.server.natsPerReq, 2), pct(r.errors)]),
         'num',
     )}</div></div></section>`

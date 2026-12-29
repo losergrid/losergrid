@@ -130,6 +130,7 @@ public class IndexingPipeline {
                             openSearchConfig.username().orElse(null),
                             openSearchConfig.password().orElse(null),
                             openSearchConfig.pitKeepAlive(),
+                            openSearchConfig.maxFieldsPerApp(),
                             objectMapper);
             default -> throw new IllegalStateException("Unsupported losergrid.search.backend: " + backend);
         };
@@ -137,7 +138,7 @@ public class IndexingPipeline {
 
     private String normalizedBackend() {
         return searchConfig.backend() == null
-                ? SolrSearchBackend.BACKEND_NAME
+                ? OpenSearchSearchBackend.BACKEND_NAME
                 : searchConfig.backend().trim().toLowerCase(Locale.ROOT);
     }
 

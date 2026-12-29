@@ -13,10 +13,15 @@
   <artifactId>losergrid-tck</artifactId>
   <name>Losergrid :: TCK</name>
   <description>
-    Black-box Usergrid REST API compatibility suite. By default it starts Cassandra, Solr, NATS and
-    RustFS with Testcontainers and runs the packaged losergrid-api against them. Set
-    -Dlosergrid.tck.base-url to run it against any running server instead.
+    Black-box Usergrid REST API compatibility suite. By default it starts Cassandra, OpenSearch,
+    NATS and RustFS with Testcontainers and runs the packaged losergrid-api against them. Activate
+    -Psolr-tck to run against SolrCloud 9, or set -Dlosergrid.tck.base-url to target any running
+    server.
   </description>
+
+  <properties>
+    <losergrid.tck.search-backend>opensearch</losergrid.tck.search-backend>
+  </properties>
 
   <dependencies>
     <!-- Build order only: the suite launches losergrid-api's packaged quarkus-run.jar. -->
@@ -78,6 +83,7 @@
         <artifactId>maven-failsafe-plugin</artifactId>
         <configuration>
           <systemPropertyVariables>
+            <losergrid.tck.search-backend>${losergrid.tck.search-backend}</losergrid.tck.search-backend>
             <losergrid.tck.server-jar>${project.basedir}/../losergrid-api/target/quarkus-app/quarkus-run.jar</losergrid.tck.server-jar>
             <losergrid.tck.solr-conf>${project.basedir}/../solr/configset/losergrid/conf</losergrid.tck.solr-conf>
             <losergrid.tck.server-log>${project.build.directory}/tck-server.log</losergrid.tck.server-log>
@@ -95,4 +101,13 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <profile>
+      <id>solr-tck</id>
+      <properties>
+        <losergrid.tck.search-backend>solr</losergrid.tck.search-backend>
+      </properties>
+    </profile>
+  </profiles>
 </project>

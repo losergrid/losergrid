@@ -34,7 +34,7 @@ From the repository root:
 docker compose up --build -d
 ```
 
-This starts Cassandra (the database), Solr (the search index), NATS (the event stream), RustFS
+This starts Cassandra (the database), OpenSearch (the search index), NATS (the event stream), RustFS
 (file storage) and the Losergrid API on port 8080. The first build takes a few minutes. The API
 is ready when this prints `UP`:
 
@@ -657,6 +657,6 @@ Next:
 - [`losergrid-tck`](../losergrid-tck/README.md): the compatibility tests, a precise description of
   every endpoint's behavior.
 - [Architecture and internals guide](https://losergrid.org/docs/internals/): how Losergrid is
-  built on Cassandra, Solr and NATS.
+  built on Cassandra, OpenSearch (or Solr) and NATS.
 
 To start over, `docker compose down -v` deletes all data.

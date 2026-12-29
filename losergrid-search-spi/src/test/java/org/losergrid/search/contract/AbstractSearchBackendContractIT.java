@@ -1,6 +1,7 @@
 package org.losergrid.search.contract;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -10,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.losergrid.core.exception.BadRequestException;
 import org.losergrid.core.index.JsonFlattener;
 import org.losergrid.core.model.Entity;
 import org.losergrid.ql.QlParser;
@@ -76,6 +78,13 @@ public abstract class AbstractSearchBackendContractIT {
         // Same property ("price") with numeric vs string values in the same collection
         assertThat(queryIds("price = 12", scope)).containsExactly(pricedDoc.entityId());
         assertThat(queryIds("price = 'free'", scope)).containsExactly(freeDoc.entityId());
+    }
+
+    @Test
+    void rejectsInvalidQueryBeforeAnythingIsIndexed() {
+        QueryScope scope = QueryScope.collection(UUID.randomUUID(), "items");
+        assertThatThrownBy(() -> queryIds("open > true", scope)).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> queryIds("created = 'not-a-date'", scope)).isInstanceOf(BadRequestException.class);
     }
 
     @Test

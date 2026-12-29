@@ -36,7 +36,7 @@ curl -s localhost:16686/api/services | jq -r '.data[]'    # losergrid-api, after
 ```
 
 To stop: `docker compose -f docker-compose.yml -f docker-compose.observability.yml down`. That keeps
-the data. Add `-v` only to wipe all data, including Cassandra and Solr.
+the data. Add `-v` only to wipe all data, including Cassandra and the search index.
 
 ### Make some traffic
 
@@ -74,14 +74,14 @@ time range (top right) to **Last 15 minutes** while you test.
 
 ### The panels
 
-The panels follow the path of a request: HTTP in, then Cassandra, NATS, the indexer and Solr.
+The panels follow the path of a request: HTTP in, then Cassandra, NATS, the indexer and the search backend (OpenSearch by default, or Solr).
 
 ```
- client ──HTTP──▶ API ──CQL──▶ Cassandra            (source of truth)
+ client ──HTTP──▶ API ──CQL──▶ Cassandra               (source of truth)
                    │
-                   └──publish──▶ NATS ──▶ indexer ──▶ Solr   (search index, about 1 s behind)
-                   ▲                                    │
-                   └──────────── ql query ◀─────────────┘
+                   └──publish──▶ NATS ──▶ indexer ──▶ OpenSearch / Solr (about 1 s behind)
+                   ▲                                        │
+                   └────────────── ql query ◀───────────────┘
 ```
 
 | Panel | Query (simplified) | Healthy | Worry when |
@@ -99,16 +99,16 @@ Two rules help you read the panels:
 
 - **p50 vs p99.** p50 is the typical request; p99 is the slowest 1 %. If only p99 moves, a few
   requests are slow; look at traces. If p50 moves too, everything is slow; look at a resource.
-- **Writes vs search.** Writes touch Cassandra and NATS. Search (`ql`) touches Solr. Reading an
-  entity by UUID or name reads Cassandra only. A Solr problem breaks queries, not writes.
+- **Writes vs search.** Writes touch Cassandra and NATS. Search (`ql`) touches OpenSearch (or Solr). Reading an
+  entity by UUID or name reads Cassandra only. A search backend problem breaks queries, not writes.
 
 ### A quick experiment
 
 Run the write loop from §1 again, but with 500 entities. Watch:
 
 1. **HTTP request rate** and **Indexer throughput** rise together.
-2. **Indexer lag** stays near 1 s. Solr makes new documents visible once a second
-   (`autoSoftCommit`), so lag cannot go much below that.
+2. **Indexer lag** stays near 1 s. OpenSearch (`refresh_interval`) and Solr (`autoSoftCommit`) make
+   new documents visible once a second, so lag cannot go much below that.
 3. Stop the loop. Throughput falls to 0 and lag has no new data. A gap in the lag line is normal
    when nothing is written.
 
@@ -133,7 +133,7 @@ curl -s localhost:8080/q/metrics | grep -o '^losergrid_[a-z_]*' | sort -u
 | `losergrid_indexer_documents_indexed_total` | counter | none |
 | `losergrid_indexer_failures_total` | counter | none |
 | `losergrid_session_cql_requests_seconds_*` | histogram | `session` |
-| `losergrid_search_query_seconds_*` | histogram | `backend` (`solr`, ...), `outcome` = `success` / `error` |
+| `losergrid_search_query_seconds_*` | histogram | `backend` (`opensearch`, `solr`), `outcome` = `success` / `error` |
 | `losergrid_nats_publish_seconds_*` | histogram | `outcome` = `success` / `error` |
 
 No metric has an org, app, collection or entity label. That keeps the number of time series small,
@@ -173,7 +173,7 @@ sum(rate(losergrid_indexer_documents_indexed_total[5m]))
   / sum(rate(http_server_requests_seconds_count{method=~"POST|PUT|DELETE", uri=~"/\\{org\\}/\\{app\\}/.*"}[5m]))
 ```
 
-Solr query error share:
+Search query error share:
 
 ```promql
 sum(rate(losergrid_search_query_seconds_count{outcome="error"}[5m]))
@@ -261,8 +261,8 @@ Paste the trace ID into Jaeger's search box (top left) to open that request.
 | All panels empty | Prometheus **Status → Targets** | Target `down`: the API is not running or not reachable as `api:8080`. For the API in Maven dev mode, change the target in `observability/prometheus.yml` to `host.docker.internal:8080` and restart Prometheus. |
 | HTTP 5xx above 0 | Jaeger, tag `http.response.status_code=500` | The failing span shows the cause. Common: Cassandra timeout or NATS publish failure. Then check `docker compose logs api`. |
 | Many 401s after a restart | 4xx query in §3 | Without `LOSERGRID_JWT_PRIVATE_KEY`/`PUBLIC_KEY`, each API start uses a new signing key. Log in again, or set the keys. |
-| Indexer lag growing | Indexer throughput; NATS consumer state (below) | The indexer cannot keep up, or Solr is slow. Check the Solr latency panel and `docker compose logs solr`. |
-| Indexer failures above 0 | NATS DLQ count (below) | A batch failed 3 times and went to `LOSERGRID_DLQ`. The API log has the Solr error. Usually a mapping problem in one document. |
+| Indexer lag growing | Indexer throughput; NATS consumer state (below) | The indexer cannot keep up, or the search backend is slow. Check the search latency panel and `docker compose logs opensearch` (or `solr`). |
+| Indexer failures above 0 | NATS DLQ count (below) | A batch failed 3 times and went to `LOSERGRID_DLQ`. The API log has the search backend error. Usually a mapping problem in one document. |
 | Search misses new entities, no failures | Lag panel; Jaeger link check in §4 | Under about 1 s this is normal: search is eventually consistent. Use `?sync=true` on writes when a test must read its own write. |
 | CQL p99 high | `docker compose logs cassandra`; `docker stats` | Cassandra is short of heap (`MAX_HEAP_SIZE` is 1 GB in compose) or compacting. |
 

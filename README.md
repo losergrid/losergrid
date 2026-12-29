@@ -2,12 +2,12 @@
 
 A clean-room, modern successor to [Apache Usergrid](https://usergrid.apache.org/)'s Backend-as-a-Service REST API:
 schemaless JSON collections, directed entity graphs, path-based RBAC and SQL-like `ql` queries over every field.
-It's built on Apache Cassandra 5 (CQL) and Apache Solr 9.
+It's built on Apache Cassandra 5 (CQL) with a pluggable search backend (OpenSearch 2 by default, Apache Solr 9 optional).
 
 - **GitHub:** [github.com/losergrid](https://github.com/losergrid)
 - **Internals:** [losergrid.org/docs/internals](https://losergrid.org/docs/internals/), how it works today: data model, storage, request flows, auth, RBAC, portal and patterns
 
-> **Core rule:** Cassandra is the only source of truth. Solr is a derived index that can always be rebuilt from Cassandra.
+> **Core rule:** Cassandra is the only source of truth. The search index (OpenSearch or Solr) is a derived index that can always be rebuilt from Cassandra.
 
 ## Stack
 
@@ -16,7 +16,7 @@ It's built on Apache Cassandra 5 (CQL) and Apache Solr 9.
 | Runtime | Java 25 (virtual threads) |
 | REST | Quarkus 3 |
 | Database | Apache Cassandra 5.0 with the Apache Cassandra Java Driver 4.x |
-| Search | Apache Solr 9 (SolrCloud) with SolrJ |
+| Search | OpenSearch 2 (default) or Apache Solr 9 (SolrCloud), via `SearchBackend` SPI |
 | Events | NATS JetStream |
 | Query grammar | ANTLR 4 |
 | Assets | S3 API (RustFS locally) |
@@ -26,17 +26,21 @@ It's built on Apache Cassandra 5 (CQL) and Apache Solr 9.
 
 ```
 losergrid/
-├── docker-compose.yml        # Cassandra 5 + SolrCloud 9 + NATS JetStream + RustFS
-├── solr/                     # configset (dynamic-field schema) and collection init script
-├── losergrid-core/           # Domain models, JSON flattener, RBAC matcher, events
-├── losergrid-ql/             # ANTLR 4 grammar (UsergridQL.g4) and ql → SolrJ compiler
-├── losergrid-storage-cql/    # CQL schema migrations, Entity/Graph/Tenant DAOs
-├── losergrid-indexer/        # NATS consumer, batching Solr upserter, full re-indexer
-├── losergrid-api/            # Quarkus REST API, OAuth2/JWT, OpenAPI, asset streaming
-├── losergrid-tck/            # Usergrid REST compatibility suite (Testcontainers)
-├── losergrid-ui/             # Admin Portal
-├── sdk-check/                # Apache Usergrid Node.js SDK run against Losergrid
-└── docs/                     # Tutorials
+├── docker-compose.yml           # Cassandra 5 + OpenSearch 2 + NATS JetStream + RustFS + API
+├── docker-compose.solr.yml      # Optional Apache Solr 9 override
+├── solr/                        # Solr configset (dynamic-field schema) and collection init script
+├── losergrid-core/              # Domain models, JSON flattener, RBAC matcher, events
+├── losergrid-ql/                # ANTLR 4 grammar (UsergridQL.g4) and ql AST
+├── losergrid-search-spi/        # Engine-neutral SearchBackend SPI and 7-point contract test suite
+├── losergrid-search-opensearch/ # Default OpenSearch 2 SearchBackend (JDK HttpClient + Jackson)
+├── losergrid-search-solr/       # Optional Apache Solr 9 SearchBackend (SolrJ)
+├── losergrid-storage-cql/       # CQL schema migrations, Entity/Graph/Tenant DAOs
+├── losergrid-indexer/           # NATS consumer, batching search indexer, full re-indexer
+├── losergrid-api/               # Quarkus REST API, OAuth2/JWT, OpenAPI, asset streaming
+├── losergrid-tck/               # Usergrid REST compatibility suite (Testcontainers)
+├── losergrid-ui/                # Admin Portal
+├── sdk-check/                   # Apache Usergrid Node.js SDK run against Losergrid
+└── docs/                        # Tutorials
 ```
 
 ## Quickstart
@@ -44,7 +48,13 @@ losergrid/
 Prerequisite: Docker with at least 6–8 GB RAM allocated (10+ GB if running `./mvnw verify` or the observability stack alongside compose). Nothing else (the image build brings its own JDK 25 and Node 24).
 
 ```sh
-docker compose up --build        # Cassandra, SolrCloud, NATS, RustFS and the API (first build takes a few minutes)
+docker compose up --build        # Cassandra, OpenSearch, NATS, RustFS and the API (first build takes a few minutes)
+```
+
+To run with Apache Solr 9 instead of OpenSearch:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.solr.yml up --build
 ```
 
 When the `api` container is healthy, open <http://localhost:8080/portal> and log in as
@@ -68,6 +78,8 @@ Configuration (environment variables read by `docker-compose.yml`):
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `LOSERGRID_SEARCH_BACKEND` | `opensearch` | Search backend (`opensearch` or `solr`; `docker-compose.solr.yml` sets `solr`) |
+| `LOSERGRID_OPENSEARCH_MAX_FIELDS_PER_APP` | `1000` | Per-application OpenSearch `index.mapping.total_fields.limit` (each app uses its own `<index>-<appId>` index) |
 | `LOSERGRID_SUPERUSER_PASSWORD` | `superuser` | Password of the `superuser` system administrator. Change it for anything but a local trial |
 | `LOSERGRID_AUTH_SUPERUSER_PASSWORD`, `LOSERGRID_AUTH_SUPERUSER_PASSWORD_RESET` | unset, `false` | Bootstrap password of the system administrator, and the reset switch described above. `docker-compose.yml` passes only `LOSERGRID_SUPERUSER_PASSWORD` to the `api` container, so add the reset variable there to use it with compose |
 | `LOSERGRID_JWT_PRIVATE_KEY`, `LOSERGRID_JWT_PUBLIC_KEY` | unset | PEM keys (Ed25519 or RSA). Without them the API signs tokens with a temporary key, so tokens expire on every restart |
@@ -76,7 +88,7 @@ Configuration (environment variables read by `docker-compose.yml`):
 entities, `ql`, connections, roles, assets, activities, counters and the Usergrid Node.js SDK.
 
 `docker compose down` stops the stack and keeps the data; `docker compose down -v` wipes it.
-Check `/q/health/ready` (not `/status`) to verify that Cassandra, Solr, and NATS are ready.
+Check `/q/health/ready` (not `/status`) to verify that Cassandra, the search backend, and NATS are ready.
 The compose file uses fixed development credentials for RustFS: do not expose it as is.
 
 ## Developer flow
@@ -84,8 +96,9 @@ The compose file uses fixed development credentials for RustFS: do not expose it
 Prerequisites: JDK 25, Docker, and Node 24 (the Maven build also builds the Admin Portal).
 
 ```sh
-./mvnw verify                              # build all modules and run unit tests
-docker compose up -d cassandra solr solr-init nats rustfs rustfs-init   # backing services only, no api container
+./mvnw verify                              # build all modules, run unit tests, dual-backend search contract ITs, and TCK (OpenSearch)
+./mvnw -Psolr-tck -pl losergrid-tck verify # run the full TCK against Apache Solr 9
+docker compose up -d cassandra opensearch nats rustfs rustfs-init   # backing services only, no api container
 ./mvnw -pl losergrid-api -am quarkus:dev   # run the API in dev mode on :8080
 curl localhost:8080/status
 ```
@@ -224,7 +237,8 @@ Useful local URLs:
 - API status: http://localhost:8080/status
 - Health: http://localhost:8080/q/health
 - Swagger UI (dev mode): http://localhost:8080/q/swagger-ui
-- Solr admin: http://localhost:8983/solr
+- OpenSearch: http://localhost:9200
+- Solr admin (with `docker-compose.solr.yml`): http://localhost:8983/solr
 - NATS monitoring: http://localhost:8222
 - RustFS console: http://localhost:9001 (`losergrid` / `losergrid-dev-secret`)
 
@@ -235,16 +249,16 @@ Usergrid-compatible activity streams for users and groups.
 | Endpoint | What it does |
 |---|---|
 | `POST /{org}/{app}/users/{user}/activities` | Post an activity. Body: Usergrid shape (`verb` is required; `content`, `title`, `object`, `actor`, `published`, ... are kept as sent). `actor` defaults to the user (`displayName`, `username`, `uuid`, `email`, `image`), `published` to now (epoch ms). Returns the Usergrid envelope with the new `activity` entity |
-| `GET /{org}/{app}/users/{user}/activities` | The user's own activities, newest first. Cursor paged. Also accepts `ql` (needs Solr), for example `?ql=select * where verb='like'` |
+| `GET /{org}/{app}/users/{user}/activities` | The user's own activities, newest first. Cursor paged. Also accepts `ql` (needs search indexing), for example `?ql=select * where verb='like'` |
 | `GET /{org}/{app}/users/{user}/feed` | The user's own activities plus those of users they follow (`user -following-> other`) and of groups they belong to, newest first. Cursor paged |
 | `POST /{org}/{app}/groups/{group}/activities`, `GET .../activities` | Post to, and list, a group's activities |
 | `GET /{org}/{app}/groups/{group}/feed` | A group's feed: the activities posted to the group |
-| `GET /{org}/{app}/activities?ql=order by created desc` | The app-wide stream. An activity is an ordinary entity of type `activity` in the `activities` collection, so it is indexed in Solr and works with every entity endpoint and `ql` |
+| `GET /{org}/{app}/activities?ql=order by created desc` | The app-wide stream. An activity is an ordinary entity of type `activity` in the `activities` collection, so it is indexed in search and works with every entity endpoint and `ql` |
 
 How it works:
 
 - Posting writes the `activity` entity, a `user/group -activities-> activity` edge, a row in `activities_by_source` and, for a user, the author's own `feed_entries` row, then returns. Those are visible at once (read your own writes).
-- It then publishes an `ActivityEvent` on its own JetStream stream (`LOSERGRID_ACTIVITIES`, subject `activities.fanout`, durable `losergrid-activity-fanout`), separate from the Solr indexing events. `ActivityFanoutWorker` (`losergrid-indexer`, started with the Solr worker when `losergrid.nats.indexer-enabled=true`) reads the followers of the author (users with a `following` edge) or the members of the group, and writes one `feed_entries` row each, in chunks of 200 with concurrent async writes. Messages that fail five deliveries go to the DLQ stream (`dlq.losergrid.activities.fanout`). A message is terminated only after the DLQ publish is acknowledged; if the DLQ publish fails (three quick tries), the worker naks it with a 5 s delay so JetStream redelivers it, and counts and logs the failure. JetStream stops redelivering at the delivery limit, so if the DLQ stays down that long the event remains in `LOSERGRID_ACTIVITIES` (the error log names its stream sequence) for manual replay.
+- It then publishes an `ActivityEvent` on its own JetStream stream (`LOSERGRID_ACTIVITIES`, subject `activities.fanout`, durable `losergrid-activity-fanout`), separate from the search indexing events. `ActivityFanoutWorker` (`losergrid-indexer`, started with the search indexer worker when `losergrid.nats.indexer-enabled=true`) reads the followers of the author (users with a `following` edge) or the members of the group, and writes one `feed_entries` row each, in chunks of 200 with concurrent async writes. Messages that fail five deliveries go to the DLQ stream (`dlq.losergrid.activities.fanout`). A message is terminated only after the DLQ publish is acknowledged; if the DLQ publish fails (three quick tries), the worker naks it with a 5 s delay so JetStream redelivers it, and counts and logs the failure. JetStream stops redelivering at the delivery limit, so if the DLQ stays down that long the event remains in `LOSERGRID_ACTIVITIES` (the error log names its stream sequence) for manual replay.
 - Both tables are keyed `((app_id, owner_id), activity_id DESC)`, where `activity_id` is the activity's timeuuid, so reads are newest first and a row written twice is the same row. A redelivered or retried fan-out is therefore safe.
 - If NATS is off, the API fans out inline. If the publish fails, the API retries it (3 tries), then fans out inline (3 tries; the fan-out is idempotent). If every attempt fails, the post returns `503 activity_fanout_unavailable` instead of success, and `losergrid_activity_fanout_inline_total{outcome="error"}` counts it. The activity and the author's feed row are already stored, so the client should not repost it. There is no durable pending-fan-out record: a crash between the Cassandra writes and the publish still loses the fan-out (follow-up).
 
@@ -260,11 +274,11 @@ Access: these are ordinary app-data paths. The built-in `default` role (`get,pos
 | Metric (Prometheus name) | Type | Meaning |
 |---|---|---|
 | `http_server_requests_seconds_*` | histogram | HTTP request rate, latency and status (Quarkus default, with buckets) |
-| `losergrid_indexer_lag_ms_*` | histogram | Milliseconds from entity write (NATS publish) to Solr indexing |
-| `losergrid_indexer_documents_indexed_total` | counter | Entities written to or removed from Solr by the indexer |
+| `losergrid_indexer_lag_ms_*` | histogram | Milliseconds from entity write (NATS publish) to search indexing |
+| `losergrid_indexer_documents_indexed_total` | counter | Entities written to or removed from the search backend by the indexer |
 | `losergrid_indexer_failures_total` | counter | Failed index batches and dead-lettered messages |
 | `losergrid_session_cql_requests_seconds_*` | histogram | Cassandra driver `cql-requests` (includes retries); tag `session` |
-| `losergrid_search_query_seconds_*` | histogram | Search queries in the `ql` path; tags `backend` (`solr`, ...) and `outcome` (`success`/`error`) |
+| `losergrid_search_query_seconds_*` | histogram | Search queries in the `ql` path; tags `backend` (`opensearch`, `solr`) and `outcome` (`success`/`error`) |
 | `losergrid_nats_publish_seconds_*` | histogram | NATS JetStream publishes; tag `outcome` = `success`/`error` |
 | `losergrid_activity_fanout_delivered_total` | counter | Activity fan-out events written to feeds and acked |
 | `losergrid_activity_fanout_failed_total` | counter | Fan-out attempts that failed (each retry counts) or unreadable events |
