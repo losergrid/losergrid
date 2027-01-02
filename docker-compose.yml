@@ -115,6 +115,8 @@ services:
         condition: service_started
     environment:
       LOSERGRID_CASSANDRA_CONTACT_POINTS: cassandra:9042
+      LOSERGRID_CASSANDRA_USERNAME: ${LOSERGRID_CASSANDRA_USERNAME:-}
+      LOSERGRID_CASSANDRA_PASSWORD: ${LOSERGRID_CASSANDRA_PASSWORD:-}
       LOSERGRID_SOLR_URL: http://solr:8983/solr
       LOSERGRID_NATS_URL: nats://nats:4222
       LOSERGRID_S3_ENDPOINT: http://rustfs:9000

@@ -70,6 +70,8 @@ public class CqlStorage {
             return;
         }
 
+        CassandraClientConfig.ResolvedSecurity security = CassandraClientConfig.validateAndBuild(config);
+
         DriverConfigLoader loader = DriverConfigLoader.programmaticBuilder()
                 .withDuration(DefaultDriverOption.REQUEST_TIMEOUT, Duration.ofSeconds(10))
                 .withDuration(DefaultDriverOption.CONNECTION_INIT_QUERY_TIMEOUT, Duration.ofSeconds(10))
@@ -92,6 +94,9 @@ public class CqlStorage {
                 .withMetricRegistry(telemetry.registry())
                 .withLocalDatacenter(config.localDatacenter());
 
+        security.credentials().ifPresent(creds -> builder.withAuthCredentials(creds.username(), creds.password()));
+        security.sslEngineFactory().ifPresent(builder::withSslEngineFactory);
+
         for (String entry : config.contactPoints().split(",")) {
             String trimmed = entry.trim();
             if (!trimmed.isEmpty()) {
@@ -101,7 +106,8 @@ public class CqlStorage {
 
         this.session = TracedCqlSession.wrap(builder.build(), telemetry);
         if (config.migrateOnStartup()) {
-            new SchemaMigrator(session).migrate(config.keyspace(), config.replication());
+            new SchemaMigrator(session).migrate(
+                    config.keyspace(), config.replication(), config.createKeyspace());
         }
         this.tenantRepository = new TenantRepository(session, config.keyspace());
         this.entityRepository = new EntityRepository(session, config.keyspace(), objectMapper);

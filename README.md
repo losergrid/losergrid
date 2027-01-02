@@ -71,6 +71,36 @@ Configuration (environment variables read by `docker-compose.yml`):
 | `LOSERGRID_SUPERUSER_PASSWORD` | `superuser` | Password of the `superuser` system administrator. Change it for anything but a local trial |
 | `LOSERGRID_AUTH_SUPERUSER_PASSWORD`, `LOSERGRID_AUTH_SUPERUSER_PASSWORD_RESET` | unset, `false` | Bootstrap password of the system administrator, and the reset switch described above. `docker-compose.yml` passes only `LOSERGRID_SUPERUSER_PASSWORD` to the `api` container, so add the reset variable there to use it with compose |
 | `LOSERGRID_JWT_PRIVATE_KEY`, `LOSERGRID_JWT_PUBLIC_KEY` | unset | PEM keys (Ed25519 or RSA). Without them the API signs tokens with a temporary key, so tokens expire on every restart |
+| `LOSERGRID_CASSANDRA_USERNAME`, `LOSERGRID_CASSANDRA_PASSWORD` | unset | Optional Cassandra credentials for `PasswordAuthenticator` (set both; passed through by `docker-compose.yml` as empty when unset) |
+| `LOSERGRID_CASSANDRA_CREATE_KEYSPACE` | `true` | Set to `false` to skip `CREATE KEYSPACE IF NOT EXISTS` and run only table migrations (for roles limited to an existing keyspace). Set directly on the API; not passed through by `docker-compose.yml` |
+| `LOSERGRID_CASSANDRA_TLS_ENABLED` | `false` | Enable TLS for Cassandra client connections. Set directly on the API; not passed through by `docker-compose.yml` |
+| `LOSERGRID_CASSANDRA_TLS_TRUSTSTORE_PATH`, `LOSERGRID_CASSANDRA_TLS_TRUSTSTORE_PASSWORD` | unset | Path to a PKCS12 or JKS truststore and its optional password (uses the JVM default truststore when omitted). Set directly on the API; not passed through by `docker-compose.yml` |
+| `LOSERGRID_CASSANDRA_TLS_KEYSTORE_PATH`, `LOSERGRID_CASSANDRA_TLS_KEYSTORE_PASSWORD` | unset | Optional client keystore (PKCS12 or JKS) and required password for mutual TLS (mTLS). Set directly on the API; not passed through by `docker-compose.yml` |
+| `LOSERGRID_CASSANDRA_TLS_HOSTNAME_VERIFICATION` | `true` | Verify server certificate hostname/IP SAN whenever TLS is enabled. Set directly on the API; not passed through by `docker-compose.yml` |
+
+### Connect to a secured Cassandra
+
+Authentication and TLS are opt-in and off by default. Hostname verification is on whenever TLS is
+enabled. Invalid combinations (for example, username without password, TLS settings while
+`tls.enabled=false`, or a missing/unreadable truststore) fail at startup and never fall back to an
+unencrypted or unauthenticated connection.
+
+```properties
+losergrid.cassandra.contact-points=cassandra.internal:9042
+losergrid.cassandra.local-datacenter=dc1
+losergrid.cassandra.keyspace=losergrid
+losergrid.cassandra.create-keyspace=false
+losergrid.cassandra.username=losergrid_app
+losergrid.cassandra.password=${CASSANDRA_PASSWORD}
+losergrid.cassandra.tls.enabled=true
+losergrid.cassandra.tls.truststore-path=/etc/losergrid/cassandra-truststore.p12
+losergrid.cassandra.tls.truststore-password=${CASSANDRA_TRUSTSTORE_PASSWORD}
+# Optional client certificate for mutual TLS (mTLS):
+# losergrid.cassandra.tls.keystore-path=/etc/losergrid/cassandra-client.p12
+# losergrid.cassandra.tls.keystore-password=${CASSANDRA_KEYSTORE_PASSWORD}
+# On by default; set to false only if certificates lack matching SANs:
+# losergrid.cassandra.tls.hostname-verification=true
+```
 
 **Next: [the tutorial](docs/tutorial.md)** builds a small app step by step: users and login,
 entities, `ql`, connections, roles, assets, activities, counters and the Usergrid Node.js SDK.
